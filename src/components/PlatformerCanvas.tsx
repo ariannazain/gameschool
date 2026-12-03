@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   CloudRain,
   Compass,
+  Crosshair,
   Flag,
   Flame,
   Hammer,
@@ -25,6 +26,7 @@ import {
   Star,
   Sun,
   Trophy,
+  Video,
   Volume2,
   VolumeX,
   Wind,
@@ -32,6 +34,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  BiomeTileType,
   BossCollectibleDrop,
   BossSpriteId,
   DEFAULT_BOSS_DROPS,
@@ -40,7 +43,9 @@ import {
   GROUND_Y,
   LEVELS,
   LevelConfig,
+  ObjectLayer,
   PIXEL_SCALE,
+  PlatformBlockSpriteId,
   PropPlacement,
   PuzzlePlacement,
   StageId,
@@ -164,6 +169,8 @@ interface ActiveEnemy {
   alive: boolean;
   freeRoam?: boolean;
   portalId?: string;
+  layer: ObjectLayer;
+  zIndex: number;
 }
 
 interface NearbyAnimalUi {
@@ -274,6 +281,7 @@ export function PlatformerCanvas({
   const [seasonId, setSeasonId] = useState<SeasonId>(() => resolveSeasonForLevel(level, 0));
   const [meditatingUi, setMeditatingUi] = useState(false);
   const [comboLabel, setComboLabel] = useState<string | null>(null);
+  const [followCamera, setFollowCamera] = useState<boolean>(level.cameraFollow ?? true);
 
   const keysRef = useRef({
     left: false,
@@ -281,6 +289,11 @@ export function PlatformerCanvas({
     jump: false,
     jumpPressed: false,
   });
+  const followCameraRef = useRef<boolean>(level.cameraFollow ?? true);
+  useEffect(() => {
+    followCameraRef.current = followCamera;
+  }, [followCamera]);
+
   const rpgRef = useRef(rpgState);
   useEffect(() => {
     rpgRef.current = rpgState;
@@ -353,16 +366,23 @@ export function PlatformerCanvas({
     mochi: {
       x: number;
       y: number;
+      vy: number;
       facing: 1 | -1;
       walkTimer: number;
     };
     cameraX: number;
+    cameraY: number;
+    lowestWorldY: number;
     blocks: Array<{
       id: string;
-      spriteId: 'tile_blok_bata' | 'tile_blok_tanya';
+      spriteId: PlatformBlockSpriteId;
       x: number;
       y: number;
+      w: number;
+      h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       used: boolean;
       bumpY: number;
       rewardText?: string;
@@ -376,6 +396,8 @@ export function PlatformerCanvas({
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       points: number;
       consumableId?: ConsumableId;
       questTag?: string;
@@ -397,6 +419,8 @@ export function PlatformerCanvas({
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       speed: number;
       progress: number;
       dir: 1 | -1;
@@ -406,9 +430,15 @@ export function PlatformerCanvas({
       spriteId: string;
       x: number;
       y: number;
+      baseX: number;
+      baseY: number;
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
+      phase: number;
+      active: boolean;
       disabledBySwitchId?: string;
       disabled: boolean;
     }>;
@@ -417,6 +447,8 @@ export function PlatformerCanvas({
         w: number;
         h: number;
         scale: number;
+        layer: ObjectLayer;
+        zIndex: number;
         solved: boolean;
       }
     >;
@@ -429,6 +461,8 @@ export function PlatformerCanvas({
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       open: boolean;
     }>;
     portals: Array<{
@@ -439,6 +473,8 @@ export function PlatformerCanvas({
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       spawnPool: string[];
       intervalSec: number;
       maxAlive: number;
@@ -458,9 +494,12 @@ export function PlatformerCanvas({
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       behavior: 'tameable' | 'nuisance';
       buffType?: 'speed' | 'regen' | 'magnet' | 'dance';
       dir: 1 | -1;
+      vy: number;
       tamed: boolean;
       careCooldown: number;
       regenTimer: number;
@@ -480,6 +519,8 @@ export function PlatformerCanvas({
       w: number;
       h: number;
       scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
       hp: number;
       maxHp: number;
       speed: number;
@@ -502,6 +543,7 @@ export function PlatformerCanvas({
       color: string;
     }>;
     solidTerrain: Set<string>;
+    terrainTypeMap: Map<string, BiomeTileType>;
     swayImpulses: Record<string, number>;
     keysCount: number;
     particles: Particle[];
@@ -514,6 +556,7 @@ export function PlatformerCanvas({
     survivalWave: number;
     enemiesDefeated: number;
     mudSlowTimer: number;
+    iceSlideTimer: number;
     time: number;
     nearbyPropId: string | null;
     nearbyPuzzleId: string | null;
@@ -524,7 +567,37 @@ export function PlatformerCanvas({
   // Initialize stage
   useEffect(() => {
     const startX = spawnOverride ? spawnOverride.x : level.spawnX;
-    const startY = findSafeSurfaceY(level, startX + 20, 66);
+    const startY =
+      !spawnOverride && typeof level.spawnY === 'number'
+        ? level.spawnY
+        : findSafeSurfaceY(level, startX + 20, 66);
+
+    let lowestWorldY = level.customTerrain ? startY + 66 : GROUND_Y;
+    for (const t of level.terrainTiles || []) {
+      lowestWorldY = Math.max(lowestWorldY, (t.gy + 1) * TILE_GRID_SIZE);
+    }
+    for (const b of level.blocks) {
+      const spr = SPRITE_MAP[b.spriteId];
+      const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
+      lowestWorldY = Math.max(lowestWorldY, b.y + dims.height * getEffectiveScale(b));
+    }
+    for (const mp of level.movingPlatforms ?? []) {
+      const spr = SPRITE_MAP[mp.spriteId];
+      const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 28, height: 12 };
+      const mh = dims.height * getEffectiveScale(mp);
+      lowestWorldY = Math.max(lowestWorldY, mp.y + mh, mp.endY + mh);
+    }
+    for (const prop of level.props) {
+      if (!prop.platformTop) continue;
+      const spr = SPRITE_MAP[prop.spriteId];
+      const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
+      lowestWorldY = Math.max(lowestWorldY, prop.y + dims.height * getEffectiveScale(prop));
+    }
+
+    const initFollow = level.cameraFollow ?? true;
+    followCameraRef.current = initFollow;
+    setFollowCamera(initFollow);
+
     setScore(0);
     scoreRef.current = 0;
     const initHearts = rpgRef.current.unlockedSkills.includes('extra_heart') ? 4 : 3;
@@ -577,10 +650,21 @@ export function PlatformerCanvas({
       text: level.introHint,
     });
 
+    const idealInitCamX = startX + 20 - VIEWPORT_W / 2;
+    const initCamX = level.unlimitedSpace
+      ? idealInitCamX
+      : level.unlimitedWorld
+        ? Math.max(0, idealInitCamX)
+        : Math.max(0, Math.min(Math.max(0, level.worldWidth - VIEWPORT_W), idealInitCamX));
+    const idealInitCamY = startY + 33 - VIEWPORT_H / 2;
+    const initCamY = level.unlimitedSpace
+      ? idealInitCamY
+      : Math.min(0, startY + 33 - VIEWPORT_H * 0.45);
+
     const leafPalette = SEASON_DATA[initialSeason].particleColors;
     const leaves: AmbientLeaf[] = Array.from({ length: level.isOutdoor ? 30 : 12 }).map(() => ({
-      x: Math.random() * level.worldWidth,
-      y: Math.random() * (GROUND_Y - 20),
+      x: initCamX + Math.random() * (VIEWPORT_W + 80),
+      y: initCamY + Math.random() * (VIEWPORT_H - 20),
       vx: -12 + Math.random() * 24,
       vy: 18 + Math.random() * 22,
       swayPhase: Math.random() * Math.PI * 2,
@@ -596,12 +680,18 @@ export function PlatformerCanvas({
     }));
 
     const fireflies = Array.from({ length: 24 }).map(() => ({
-      x: Math.random() * level.worldWidth,
-      y: 150 + Math.random() * 210,
+      x: initCamX + Math.random() * (VIEWPORT_W + 80),
+      y: initCamY + 90 + Math.random() * (VIEWPORT_H - 120),
       phase: Math.random() * Math.PI * 2,
     }));
 
     const solidTerrain = buildSolidTerrainSet(level);
+    const terrainTypeMap = new Map<string, BiomeTileType>();
+    if (level.customTerrain) {
+      for (const tile of level.terrainTiles || []) {
+        terrainTypeMap.set(`${tile.gx},${tile.gy}`, tile.tileType);
+      }
+    }
 
     simRef.current = {
       player: {
@@ -624,18 +714,30 @@ export function PlatformerCanvas({
         comboResetTimer: 0,
       },
       mochi: {
-        x: Math.max(24, startX - 54),
-        y: Math.max(40, startY + 24),
+        x: startX - 54,
+        y: startY + 24,
+        vy: 0,
         facing: 1,
         walkTimer: 0,
       },
-      cameraX: Math.max(0, Math.min(level.worldWidth - VIEWPORT_W, startX - VIEWPORT_W * 0.36)),
-      blocks: level.blocks.map((b) => ({
-        ...b,
-        scale: getEffectiveScale(b),
-        used: false,
-        bumpY: 0,
-      })),
+      cameraX: initCamX,
+      cameraY: initCamY,
+      lowestWorldY,
+      blocks: level.blocks.map((b) => {
+        const spr = SPRITE_MAP[b.spriteId];
+        const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
+        const sc = getEffectiveScale(b);
+        return {
+          ...b,
+          w: dims.width * sc,
+          h: dims.height * sc,
+          scale: sc,
+          layer: b.layer || 'mid',
+          zIndex: b.zIndex ?? 0,
+          used: false,
+          bumpY: 0,
+        };
+      }),
       collectibles: level.collectibles.map((c) => {
         const spr = SPRITE_MAP[c.spriteId];
         const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 12, height: 12 };
@@ -643,6 +745,8 @@ export function PlatformerCanvas({
         return {
           ...c,
           scale: sc,
+          layer: c.layer || 'mid',
+          zIndex: c.zIndex ?? 0,
           w: dims.width * sc,
           h: dims.height * sc,
           isKey: c.isKey || c.spriteId === 'item_kunci_emas',
@@ -656,6 +760,8 @@ export function PlatformerCanvas({
         return {
           ...e,
           scale: sc,
+          layer: e.layer || 'mid',
+          zIndex: e.zIndex ?? 0,
           w: Math.max(14, dims.width * sc - 8),
           h: Math.max(14, dims.height * sc - 6),
           dir: 1,
@@ -679,12 +785,14 @@ export function PlatformerCanvas({
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: mp.layer || 'mid',
+          zIndex: mp.zIndex ?? 0,
           speed: Math.max(20, mp.speed || 80),
           progress: 0,
           dir: 1,
         };
       }),
-      hazards: (level.hazards ?? []).map((hz) => {
+      hazards: (level.hazards ?? []).map((hz, idx) => {
         const spr = SPRITE_MAP[hz.spriteId];
         const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 12 };
         const sc = getEffectiveScale(hz);
@@ -693,9 +801,15 @@ export function PlatformerCanvas({
           spriteId: hz.spriteId,
           x: hz.x,
           y: hz.y,
+          baseX: hz.x,
+          baseY: hz.y,
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: hz.layer || 'mid',
+          zIndex: hz.zIndex ?? 0,
+          phase: idx * 0.85,
+          active: true,
           disabledBySwitchId: hz.disabledBySwitchId,
           disabled: false,
         };
@@ -709,6 +823,8 @@ export function PlatformerCanvas({
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: pz.layer || 'mid',
+          zIndex: pz.zIndex ?? 0,
           solved: false,
         };
       }),
@@ -725,6 +841,8 @@ export function PlatformerCanvas({
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: gt.layer || 'mid',
+          zIndex: gt.zIndex ?? 0,
           open: false,
         };
       }),
@@ -740,6 +858,8 @@ export function PlatformerCanvas({
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: pt.layer || 'mid',
+          zIndex: pt.zIndex ?? 0,
           spawnPool: pt.spawnPool?.length ? pt.spawnPool : ['enemy_goblin_siber', 'enemy_glitch_slime'],
           intervalSec: Math.max(3, pt.intervalSec || 7),
           maxAlive: Math.max(1, pt.maxAlive || 3),
@@ -764,9 +884,12 @@ export function PlatformerCanvas({
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: an.layer || 'mid',
+          zIndex: an.zIndex ?? 0,
           behavior: an.behavior,
           buffType: an.buffType,
           dir: idx % 2 === 0 ? 1 : -1,
+          vy: 0,
           tamed: false,
           careCooldown: 0,
           regenTimer: 12,
@@ -791,6 +914,8 @@ export function PlatformerCanvas({
           w: dims.width * sc,
           h: dims.height * sc,
           scale: sc,
+          layer: bs.layer || 'mid',
+          zIndex: bs.zIndex ?? 0,
           hp: Math.max(1, bs.maxHp),
           maxHp: Math.max(1, bs.maxHp),
           speed: bs.speed || 90,
@@ -806,6 +931,7 @@ export function PlatformerCanvas({
       }),
       bossProjectiles: [],
       solidTerrain,
+      terrainTypeMap,
       swayImpulses: {},
       keysCount: 0,
       particles: [],
@@ -818,6 +944,7 @@ export function PlatformerCanvas({
       survivalWave: 1,
       enemiesDefeated: 0,
       mudSlowTimer: 0,
+      iceSlideTimer: 0,
       time: 0,
       nearbyPropId: null,
       nearbyPuzzleId: null,
@@ -835,13 +962,42 @@ export function PlatformerCanvas({
     simRef.current.player.vy = 0;
     simRef.current.player.meditating = false;
     setMeditatingUi(false);
-    simRef.current.mochi.x = Math.max(20, spawnOverride.x - 54);
-    simRef.current.mochi.y = Math.max(40, safeY + 24);
+    simRef.current.mochi.x = spawnOverride.x - 54;
+    simRef.current.mochi.y = safeY + 24;
+    simRef.current.mochi.vy = 0;
+    if (followCameraRef.current) {
+      const idealCamX = spawnOverride.x + 20 - VIEWPORT_W / 2;
+      simRef.current.cameraX = level.unlimitedSpace
+        ? idealCamX
+        : level.unlimitedWorld
+          ? Math.max(0, idealCamX)
+          : Math.max(0, Math.min(Math.max(0, level.worldWidth - VIEWPORT_W), idealCamX));
+      const idealCamY = safeY + 33 - VIEWPORT_H / 2;
+      simRef.current.cameraY = level.unlimitedSpace
+        ? idealCamY
+        : Math.min(0, safeY + 33 - VIEWPORT_H * 0.45);
+    }
     setDialogueBanner({
       title: `Fast Travel: ${spawnOverride.label || level.title}`,
       text: `${kiraName} dan ${mochiName} berpindah cepat ke lokasi ini!`,
     });
   }, [kiraName, level, mochiName, spawnOverride]);
+
+  const recenterCameraNow = useCallback(() => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const p = sim.player;
+    const idealCamX = p.x + p.w / 2 - VIEWPORT_W / 2;
+    sim.cameraX = level.unlimitedSpace
+      ? idealCamX
+      : level.unlimitedWorld
+        ? Math.max(0, idealCamX)
+        : Math.max(0, Math.min(Math.max(0, level.worldWidth - VIEWPORT_W), idealCamX));
+    const idealCamY = p.y + p.h / 2 - VIEWPORT_H / 2;
+    sim.cameraY = level.unlimitedSpace
+      ? idealCamY
+      : Math.min(0, p.y + p.h / 2 - VIEWPORT_H * 0.45);
+  }, [level.unlimitedSpace, level.unlimitedWorld, level.worldWidth]);
 
   const addScoreAndExp = useCallback(
     (pts: number, baseExp: number) => {
@@ -1552,6 +1708,29 @@ export function PlatformerCanvas({
       const adat = ADAT_OUTFITS.find((a) => a.id === curRpg.equippedAdat) || ADAT_OUTFITS[0];
       const weapon = CRAFT_RECIPES.find((w) => w.id === curRpg.equippedWeapon);
 
+      const respawnAllAtSpawn = () => {
+        const respawnY =
+          typeof level.spawnY === 'number'
+            ? level.spawnY
+            : findSafeSurfaceY(level, level.spawnX + 20, sim.player.h);
+        sim.player.x = level.spawnX;
+        sim.player.y = respawnY;
+        sim.player.vx = 0;
+        sim.player.vy = 0;
+        sim.mochi.x = level.spawnX - sim.player.facing * 50;
+        sim.mochi.y = respawnY + sim.player.h - 42;
+        sim.mochi.vy = 0;
+        let tamedIdx = 0;
+        for (const an of sim.animals) {
+          if (an.behavior === 'tameable' && an.tamed) {
+            an.x = level.spawnX - sim.player.facing * (56 + tamedIdx * 34);
+            an.y = respawnY + sim.player.h - an.h;
+            an.vy = 0;
+            tamedIdx += 1;
+          }
+        }
+      };
+
       const applyPlayerDamage = (reasonTitle: string, reasonText: string, forceFall = false) => {
         if (!forceFall && (sim.player.invuln > 0 || shieldBuffRef.current > 0)) return;
         soundFX.wrong();
@@ -1572,20 +1751,14 @@ export function PlatformerCanvas({
           } else {
             heartsRef.current = maxHeartsRef.current;
             setHearts(maxHeartsRef.current);
-            sim.player.x = level.spawnX;
-            sim.player.y = findSafeSurfaceY(level, level.spawnX + 20, sim.player.h);
-            sim.player.vx = 0;
-            sim.player.vy = 0;
+            respawnAllAtSpawn();
             setDialogueBanner({ title: reasonTitle, text: reasonText });
           }
         } else {
           heartsRef.current = nextHearts;
           setHearts(nextHearts);
           if (forceFall) {
-            sim.player.x = level.spawnX;
-            sim.player.y = findSafeSurfaceY(level, level.spawnX + 20, sim.player.h);
-            sim.player.vx = 0;
-            sim.player.vy = 0;
+            respawnAllAtSpawn();
           }
         }
       };
@@ -1653,6 +1826,7 @@ export function PlatformerCanvas({
           p.comboResetTimer = Math.max(0, p.comboResetTimer - dt);
         }
         if (sim.mudSlowTimer > 0) sim.mudSlowTimer = Math.max(0, sim.mudSlowTimer - dt);
+        if (sim.iceSlideTimer > 0) sim.iceSlideTimer = Math.max(0, sim.iceSlideTimer - dt);
         if (speedBuffRef.current > 0) speedBuffRef.current = Math.max(0, speedBuffRef.current - dt);
         if (shieldBuffRef.current > 0) shieldBuffRef.current = Math.max(0, shieldBuffRef.current - dt);
         if (magnetBuffRef.current > 0) magnetBuffRef.current = Math.max(0, magnetBuffRef.current - dt);
@@ -1777,7 +1951,7 @@ export function PlatformerCanvas({
             });
           }
         } else if (p.danceTimer <= 0) {
-          p.vx *= 0.72;
+          p.vx *= sim.iceSlideTimer > 0 ? 0.96 : 0.72;
           if (Math.abs(p.vx) < 8) p.vx = 0;
         }
 
@@ -1877,9 +2051,13 @@ export function PlatformerCanvas({
           }
         }
 
-        // Move X
+        // Move X (unlimitedSpace removes horizontal boundaries too)
         p.x += p.vx * dt;
-        p.x = Math.max(8, Math.min(level.worldWidth - p.w - 8, p.x));
+        p.x = level.unlimitedSpace
+          ? p.x
+          : level.unlimitedWorld
+            ? Math.max(8, p.x)
+            : Math.max(8, Math.min(level.worldWidth - p.w - 8, p.x));
 
         // 48x48 Custom Terrain Horizontal Tile Collision
         if (level.customTerrain && sim.solidTerrain.size > 0) {
@@ -1903,15 +2081,14 @@ export function PlatformerCanvas({
         }
 
         for (const b of sim.blocks) {
-          const blockSize = 16 * b.scale;
           if (
-            p.x < b.x + blockSize &&
+            p.x < b.x + b.w &&
             p.x + p.w > b.x &&
-            p.y < b.y + blockSize &&
+            p.y < b.y + b.h &&
             p.y + p.h > b.y
           ) {
             if (p.vx > 0) p.x = b.x - p.w;
-            else if (p.vx < 0) p.x = b.x + blockSize;
+            else if (p.vx < 0) p.x = b.x + b.w;
           }
         }
 
@@ -1966,13 +2143,27 @@ export function PlatformerCanvas({
               }
             }
           }
-          // Fall into Jurang (Pit)
-          if (p.y > VIEWPORT_H + 45) {
-            applyPlayerDamage(
-              'Awas Jurang!',
-              `${kiraName} terjatuh ke jurang! Lompat lebih tinggi melewati celah lantai.`,
-              true
-            );
+          // Fall into Jurang (Pit) — dynamically accounts for custom low/tall platforms & unlimitedSpace
+          const emptyFloor =
+            (level.terrainTiles || []).length === 0 &&
+            sim.blocks.length === 0 &&
+            sim.movingPlatforms.length === 0;
+          const fallThreshold = level.unlimitedSpace
+            ? Math.max(
+                sim.lowestWorldY + 260,
+                emptyFloor ? (level.spawnY ?? GROUND_Y) + 420 : sim.lowestWorldY + 260
+              )
+            : Math.max(VIEWPORT_H + 45, sim.lowestWorldY + 140);
+          if (p.y > fallThreshold) {
+            if (level.unlimitedSpace && emptyFloor) {
+              respawnAllAtSpawn();
+            } else {
+              applyPlayerDamage(
+                'Awas Jurang!',
+                `${kiraName} terjatuh ke jurang! Lompat lebih tinggi melewati celah lantai.`,
+                true
+              );
+            }
           }
         } else if (p.y + p.h >= GROUND_Y) {
           p.y = GROUND_Y - p.h;
@@ -1981,19 +2172,62 @@ export function PlatformerCanvas({
         }
 
         for (const b of sim.blocks) {
-          const blockSize = 16 * b.scale;
           if (
-            p.x + 4 < b.x + blockSize &&
+            p.x + 4 < b.x + b.w &&
             p.x + p.w - 4 > b.x &&
-            p.y < b.y + blockSize &&
+            p.y < b.y + b.h &&
             p.y + p.h > b.y
           ) {
-            if (p.vy > 0 && prevBottom <= b.y + 12) {
+            if (p.vy > 0 && prevBottom <= b.y + 14) {
               p.y = b.y - p.h;
-              p.vy = 0;
-              p.onGround = true;
-            } else if (p.vy < 0 && p.y >= b.y + blockSize - 16) {
-              p.y = b.y + blockSize;
+              if (b.spriteId === 'platform_pegas') {
+                p.vy = -790;
+                p.onGround = false;
+                b.bumpY = 6;
+                soundFX.jump();
+                spawnBurst(b.x + b.w / 2, b.y, ['#FF9EB5', '#FDE047', '#FFFFFF'], 14);
+              } else {
+                p.vy = 0;
+                p.onGround = true;
+                if (b.spriteId === 'platform_es_licin') {
+                  sim.iceSlideTimer = 0.22;
+                  if (Math.abs(p.vx) > 30 && Math.random() < 0.28) {
+                    sim.particles.push({
+                      x: p.x + p.w / 2 + (Math.random() - 0.5) * 16,
+                      y: b.y - 2,
+                      vx: -p.vx * 0.15,
+                      vy: -45 - Math.random() * 35,
+                      life: 0.3,
+                      color: '#E0F2FE',
+                      size: 4,
+                    });
+                  }
+                } else if (b.spriteId === 'platform_air') {
+                  if ((Math.abs(p.vx) > 25 || prevBottom < b.y + 4) && Math.random() < 0.32) {
+                    sim.particles.push({
+                      x: p.x + p.w / 2 + (Math.random() - 0.5) * 20,
+                      y: b.y,
+                      vx: (Math.random() - 0.5) * 65,
+                      vy: -80 - Math.random() * 40,
+                      life: 0.35,
+                      color: '#BAE6FD',
+                      size: 4,
+                    });
+                  }
+                } else if (b.spriteId === 'platform_api' && Math.random() < 0.25) {
+                  sim.particles.push({
+                    x: b.x + Math.random() * b.w,
+                    y: b.y + 4,
+                    vx: (Math.random() - 0.5) * 25,
+                    vy: -45 - Math.random() * 35,
+                    life: 0.32,
+                    color: Math.random() < 0.5 ? '#FDE047' : '#FB923C',
+                    size: 4,
+                  });
+                }
+              }
+            } else if (p.vy < 0 && p.y >= b.y + b.h - 16) {
+              p.y = b.y + b.h;
               p.vy = 60;
               b.bumpY = -10;
               if (b.spriteId === 'tile_blok_tanya' && !b.used) {
@@ -2003,7 +2237,7 @@ export function PlatformerCanvas({
                 if (b.rewardConsumable) {
                   onCollectConsumable(b.rewardConsumable, 1);
                 }
-                spawnBurst(b.x + blockSize / 2, b.y, ['#FDE047', '#FFFFFF', '#FF9EB5'], 10);
+                spawnBurst(b.x + b.w / 2, b.y, ['#FDE047', '#FFFFFF', '#FF9EB5'], 10);
                 if (b.rewardText) {
                   setDialogueBanner({
                     title: b.rewardConsumable
@@ -2019,6 +2253,8 @@ export function PlatformerCanvas({
           }
           if (b.bumpY < 0) {
             b.bumpY = Math.min(0, b.bumpY + 60 * dt);
+          } else if (b.bumpY > 0) {
+            b.bumpY = Math.max(0, b.bumpY - 40 * dt);
           }
         }
 
@@ -2078,21 +2314,53 @@ export function PlatformerCanvas({
             p.y = mp.y - p.h;
             p.vy = 0;
             p.onGround = true;
-            p.x = Math.max(8, Math.min(level.worldWidth - p.w - 8, p.x + dx));
+            p.x = level.unlimitedSpace
+              ? p.x + dx
+              : level.unlimitedWorld
+                ? Math.max(8, p.x + dx)
+                : Math.max(8, Math.min(level.worldWidth - p.w - 8, p.x + dx));
           }
         }
 
         if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
 
-        // Living Flowing Water Splash Detection
+        // Living Flowing Water Splash + 48x48 Water & Fire Tile Detection
         const waterZone = level.waterZones?.find(
           (wz) => p.x + p.w * 0.5 >= wz.x && p.x + p.w * 0.5 <= wz.x + wz.width
         );
-        const nowInWater = Boolean(waterZone && p.y + p.h >= GROUND_Y - 12);
+        let inWaterTile = false;
+        let touchingFireTile = false;
+        if (level.customTerrain && sim.terrainTypeMap.size > 0) {
+          const minGx = Math.floor((p.x + 6) / TILE_GRID_SIZE);
+          const maxGx = Math.floor((p.x + p.w - 6) / TILE_GRID_SIZE);
+          const minGy = Math.floor((p.y + 8) / TILE_GRID_SIZE);
+          const maxGy = Math.floor((p.y + p.h - 4) / TILE_GRID_SIZE);
+          for (let gx = minGx; gx <= maxGx; gx++) {
+            for (let gy = minGy; gy <= maxGy; gy++) {
+              const tt = sim.terrainTypeMap.get(`${gx},${gy}`);
+              if (tt === 'water' || tt === 'waterfall') inWaterTile = true;
+              if (tt === 'fire') touchingFireTile = true;
+            }
+          }
+        }
+        if (inWaterTile) {
+          if (p.vy > 210) p.vy = 210;
+          if (keysRef.current.jump) {
+            p.vy = Math.max(-360, p.vy - 900 * dt);
+          }
+        }
+        if (touchingFireTile && p.invuln <= 0 && shieldBuffRef.current <= 0) {
+          p.vy = -260;
+          applyPlayerDamage(
+            'Awas Jalur Api!',
+            `Lompati blok api yang membara atau gunakan Perisai pelindung!`
+          );
+        }
+        const nowInWater = Boolean(waterZone && p.y + p.h >= GROUND_Y - 12) || inWaterTile;
         if (nowInWater && (!sim.inWater || (Math.abs(p.vx) > 30 && Math.random() < 0.24))) {
           sim.particles.push({
             x: p.x + p.w / 2 + (Math.random() - 0.5) * 18,
-            y: GROUND_Y - 6,
+            y: inWaterTile ? p.y + p.h - 8 : GROUND_Y - 6,
             vx: -p.vx * 0.25 + (Math.random() - 0.5) * 70,
             vy: -130 - Math.random() * 70,
             life: 0.42,
@@ -2123,9 +2391,14 @@ export function PlatformerCanvas({
           lf.y += lf.vy * dt;
           lf.vx *= 0.96;
           lf.vy = Math.min(48, lf.vy + 35 * dt);
-          if (lf.y > GROUND_Y + 4 || lf.x > level.worldWidth + 30 || lf.x < -30) {
-            lf.x = Math.random() * level.worldWidth;
-            lf.y = -12;
+          if (
+            lf.y > Math.max(GROUND_Y + 4, sim.cameraY + VIEWPORT_H + 20) ||
+            lf.y < sim.cameraY - 60 ||
+            lf.x > sim.cameraX + VIEWPORT_W + 90 ||
+            lf.x < sim.cameraX - 90
+          ) {
+            lf.x = sim.cameraX - 20 + Math.random() * (VIEWPORT_W + 60);
+            lf.y = sim.cameraY - 12;
             lf.vx = -10 + Math.random() * 20;
             lf.vy = 18 + Math.random() * 22;
             lf.color = season.particleColors[Math.floor(Math.random() * season.particleColors.length)];
@@ -2211,7 +2484,12 @@ export function PlatformerCanvas({
               const sc = PIXEL_SCALE;
               const spawnW = Math.max(14, dims.width * sc - 8);
               const spawnH = Math.max(14, dims.height * sc - 6);
-              const spawnX = Math.max(24, Math.min(level.worldWidth - spawnW - 24, pt.x + pt.w / 2 - spawnW / 2));
+              const rawSpawnX = pt.x + pt.w / 2 - spawnW / 2;
+              const spawnX = level.unlimitedSpace
+                ? rawSpawnX
+                : level.unlimitedWorld
+                  ? Math.max(24, rawSpawnX)
+                  : Math.max(24, Math.min(level.worldWidth - spawnW - 24, rawSpawnX));
               const spawnY = Math.min(pt.y + pt.h - spawnH, findSafeSurfaceY(level, spawnX + spawnW / 2, spawnH));
               sim.enemies.push({
                 id: `portal-mob-${pt.id}-${Date.now()}-${Math.floor(Math.random() * 999)}`,
@@ -2221,8 +2499,10 @@ export function PlatformerCanvas({
                 w: spawnW,
                 h: spawnH,
                 scale: sc,
-                minX: 32,
-                maxX: Math.max(180, level.worldWidth - spawnW - 32),
+                layer: pt.layer,
+                zIndex: pt.zIndex,
+                minX: level.unlimitedSpace ? spawnX - 600 : 32,
+                maxX: level.unlimitedSpace ? spawnX + 600 : Math.max(180, level.worldWidth - spawnW - 32),
                 speed: 62 + Math.random() * 32 + waveExtra * 6,
                 dir: p.x < spawnX ? -1 : 1,
                 alive: true,
@@ -2244,7 +2524,12 @@ export function PlatformerCanvas({
               e.dir = distToP > 0 ? 1 : -1;
             }
             const nextX = e.x + e.dir * e.speed * dt;
-            if (nextX <= 24 || nextX >= level.worldWidth - e.w - 24) {
+            const roamMinX = level.unlimitedSpace ? p.x - 1400 : 24;
+            const roamMaxX =
+              level.unlimitedSpace || level.unlimitedWorld
+                ? Math.max(level.worldWidth, p.x + 1400)
+                : level.worldWidth - e.w - 24;
+            if (nextX <= roamMinX || nextX >= roamMaxX) {
               e.dir = (e.dir * -1) as 1 | -1;
             } else {
               e.x = nextX;
@@ -2299,7 +2584,58 @@ export function PlatformerCanvas({
           }
         }
 
-        // Wildlife: Tameable Animals & Nuisance Critters
+        // Companion & Pet surface lookup (supports custom terrain, Mario blocks, moving platforms & pits)
+        const findCompanionSurfaceY = (cx: number, ch: number, refY: number): number | null => {
+          let bestY: number | null = null;
+          if (level.customTerrain) {
+            const gx = Math.floor(cx / TILE_GRID_SIZE);
+            const minGy = Math.floor((refY - 180) / TILE_GRID_SIZE);
+            const maxGy = Math.floor((refY + 260) / TILE_GRID_SIZE);
+            for (let gy = minGy; gy <= maxGy; gy++) {
+              if (sim.solidTerrain.has(`${gx},${gy}`)) {
+                const top = gy * TILE_GRID_SIZE - ch;
+                if (bestY === null || Math.abs(top - refY) < Math.abs(bestY - refY)) {
+                  bestY = top;
+                }
+              }
+            }
+          } else {
+            bestY = GROUND_Y - ch;
+          }
+          for (const b of sim.blocks) {
+            if (cx >= b.x && cx <= b.x + b.w) {
+              const top = b.y - ch;
+              if (Math.abs(top - refY) <= 180 && (bestY === null || top < bestY)) {
+                bestY = top;
+              }
+            }
+          }
+          for (const mp of sim.movingPlatforms) {
+            if (cx >= mp.x && cx <= mp.x + mp.w) {
+              const top = mp.y - ch;
+              if (Math.abs(top - refY) <= 180 && (bestY === null || top < bestY)) {
+                bestY = top;
+              }
+            }
+          }
+          for (const prop of level.props) {
+            if (!prop.platformTop) continue;
+            const spr = SPRITE_MAP[prop.spriteId];
+            if (!spr) continue;
+            const dims = getSpriteDimensions(spr.frames[0]);
+            const sc = getEffectiveScale(prop);
+            const pw = dims.width * sc;
+            if (cx >= prop.x + 4 && cx <= prop.x + pw - 4) {
+              const surfaceY = prop.y + (prop.platformOffsetY || 0) * (sc / PIXEL_SCALE) - ch;
+              if (Math.abs(surfaceY - refY) <= 180 && (bestY === null || surfaceY < bestY)) {
+                bestY = surfaceY;
+              }
+            }
+          }
+          return bestY;
+        };
+
+        // Wildlife: Tameable Animals & Nuisance Critters (with automatic pet respawn!)
         let tamedRank = 0;
         let closestAnimal: NearbyAnimalUi | null = null;
         let closestAnimalDist = 86;
@@ -2309,20 +2645,44 @@ export function PlatformerCanvas({
           if (an.stunnedTimer > 0) an.stunnedTimer = Math.max(0, an.stunnedTimer - dt);
 
           if (an.behavior === 'tameable' && an.tamed) {
-            const targetX = p.x - p.facing * (84 + tamedRank * 36);
+            const petRank = tamedRank;
             tamedRank += 1;
-            const dxA = targetX - an.x;
-            if (Math.abs(dxA) > 8) {
-              an.x += dxA * Math.min(1, dt * 4.5);
-              an.dir = dxA >= 0 ? 1 : -1;
-            } else {
+            const petFallLimit = Math.max(p.y + 190, sim.cameraY + VIEWPORT_H + 24);
+            const distToOwner = Math.hypot(p.x - an.x, p.y - an.y);
+            if (an.y > petFallLimit || distToOwner > 480) {
+              an.x = p.x - p.facing * (54 + petRank * 32);
+              an.y = p.y + p.h - an.h;
+              an.vy = 0;
               an.dir = p.facing;
+              spawnBurst(an.x + an.w / 2, an.y + an.h / 2, ['#FDE047', '#FF9EB5', '#FFFFFF'], 12);
+            } else {
+              const targetX = p.x - p.facing * (76 + petRank * 34);
+              const dxA = targetX - an.x;
+              if (Math.abs(dxA) > 8) {
+                an.x += dxA * Math.min(1, dt * 4.8);
+                an.dir = dxA >= 0 ? 1 : -1;
+              } else {
+                an.dir = p.facing;
+              }
+              if (an.spriteId === 'animal_pipit') {
+                an.vy = 0;
+                const hoverTargetY = p.y + 8 + Math.sin(sim.time * 4.5 + an.phase) * 9;
+                an.y += (hoverTargetY - an.y) * Math.min(1, dt * 6);
+              } else {
+                const surfY = findCompanionSurfaceY(an.x + an.w / 2, an.h, p.y);
+                if (surfY !== null) {
+                  an.vy = 0;
+                  const followY = p.onGround ? surfY : Math.min(surfY, p.y + p.h - an.h);
+                  an.y += (followY - an.y) * Math.min(1, dt * 6);
+                } else if (!p.onGround && an.y < p.y + p.h - an.h + 12) {
+                  an.vy = 0;
+                  an.y += (p.y + p.h - an.h - an.y) * Math.min(1, dt * 5);
+                } else {
+                  an.vy = Math.min(680, an.vy + 1150 * dt);
+                  an.y += an.vy * dt;
+                }
+              }
             }
-            const hoverTargetY =
-              an.spriteId === 'animal_pipit'
-                ? p.y + 8 + Math.sin(sim.time * 4.5 + an.phase) * 9
-                : findSafeSurfaceY(level, an.x + an.w / 2, an.h);
-            an.y += (hoverTargetY - an.y) * Math.min(1, dt * 6);
 
             // Regen companion restores 1 heart periodically
             if (an.buffType === 'regen') {
@@ -2338,7 +2698,7 @@ export function PlatformerCanvas({
               }
             }
           } else {
-            // Wild patrol / buzz
+            // Wild patrol / buzz (with pit recovery for custom terrain)
             const spdMult = an.stunnedTimer > 0 ? 0.35 : 1;
             an.x += an.dir * an.speed * spdMult * dt;
             if (an.x <= an.minX) {
@@ -2349,9 +2709,22 @@ export function PlatformerCanvas({
               an.dir = -1;
             }
             if (an.spriteId === 'animal_lebah_siber' || an.spriteId === 'animal_pipit') {
+              an.vy = 0;
               an.y = an.baseY + Math.sin(sim.time * 5.2 + an.phase) * 14;
             } else if (level.customTerrain) {
-              an.y = findSafeSurfaceY(level, an.x + an.w / 2, an.h);
+              const surfY = findCompanionSurfaceY(an.x + an.w / 2, an.h, an.baseY);
+              if (surfY !== null) {
+                an.vy = 0;
+                an.y = surfY;
+              } else {
+                an.vy = Math.min(680, an.vy + 1150 * dt);
+                an.y += an.vy * dt;
+                if (an.y > Math.max(sim.lowestWorldY + 120, sim.cameraY + VIEWPORT_H + 80)) {
+                  an.x = (an.minX + an.maxX) / 2;
+                  an.y = an.baseY;
+                  an.vy = 0;
+                }
+              }
             }
           }
 
@@ -2435,6 +2808,31 @@ export function PlatformerCanvas({
 
         for (const hz of sim.hazards) {
           if (hz.disabled) continue;
+
+          // Dynamic obstacle motion & state
+          if (hz.spriteId === 'hazard_bola_api') {
+            hz.y = hz.baseY - Math.abs(Math.sin(sim.time * 2.5 + hz.phase)) * 84;
+            if (Math.random() < 0.16) {
+              sim.particles.push({
+                x: hz.x + hz.w / 2 + (Math.random() - 0.5) * 10,
+                y: hz.y + hz.h * 0.7,
+                vx: (Math.random() - 0.5) * 24,
+                vy: -30 - Math.random() * 25,
+                life: 0.26,
+                color: '#FDE047',
+                size: 4,
+              });
+            }
+          } else if (hz.spriteId === 'hazard_batu_gelinding') {
+            hz.x = Math.max(
+              8,
+              Math.min(level.worldWidth - hz.w - 8, hz.baseX + Math.sin(sim.time * 1.9 + hz.phase) * 90)
+            );
+          } else if (hz.spriteId === 'hazard_laser_siber') {
+            hz.active = (sim.time + hz.phase) % 3.2 < 1.85;
+            if (!hz.active) continue;
+          }
+
           const padX = Math.min(8, hz.w * 0.16);
           const padY = Math.min(6, hz.h * 0.18);
           if (
@@ -2456,12 +2854,26 @@ export function PlatformerCanvas({
                   size: 4,
                 });
               }
+            } else if (hz.spriteId === 'hazard_arus_air') {
+              p.vx = (p.x + p.w / 2 < hz.x + hz.w / 2 ? -1 : 1) * 280;
+              p.vy = Math.min(p.vy, -240);
+              soundFX.interact();
+              spawnBurst(p.x + p.w / 2, p.y + p.h / 2, ['#BAE6FD', '#38BDF8', '#FFFFFF'], 8);
             } else if (p.invuln <= 0 && shieldBuffRef.current <= 0) {
+              if (hz.spriteId === 'hazard_kabut_racun') {
+                sim.mudSlowTimer = 0.45;
+              }
               p.vx = p.x < hz.x ? -200 : 200;
               applyPlayerDamage(
-                hz.spriteId === 'hazard_lava' || hz.spriteId === 'hazard_api'
+                hz.spriteId === 'hazard_lava' ||
+                  hz.spriteId === 'hazard_api' ||
+                  hz.spriteId === 'hazard_bola_api'
                   ? 'Awas Panas Membara!'
-                  : 'Hati-hati Rintangan!',
+                  : hz.spriteId === 'hazard_kabut_racun'
+                    ? 'Awas Rawa Spora Beracun!'
+                    : hz.spriteId === 'hazard_laser_siber'
+                      ? 'Awas Laser Siber!'
+                      : 'Hati-hati Rintangan!',
                 `Yuk lompati rintangan dengan hati-hati, ${getResolvedMochiName(curRpg)} mendukungmu!`
               );
             }
@@ -2556,7 +2968,11 @@ export function PlatformerCanvas({
           pr.x += pr.vx * dt;
           pr.y += pr.vy * dt;
           pr.life -= dt;
-          if (pr.life <= 0 || pr.y > VIEWPORT_H) {
+          if (
+            pr.life <= 0 ||
+            pr.y > sim.cameraY + VIEWPORT_H + 220 ||
+            pr.y < sim.cameraY - 320
+          ) {
             sim.bossProjectiles.splice(i, 1);
             continue;
           }
@@ -2586,19 +3002,38 @@ export function PlatformerCanvas({
           }
         }
 
-        // Mochi companion (surface-aware on custom terrain!)
-        const targetMochiX = p.x - p.facing * 54;
-        const dxMochi = targetMochiX - sim.mochi.x;
-        if (Math.abs(dxMochi) > 6) {
-          sim.mochi.x += dxMochi * Math.min(1, dt * 5.2);
-          sim.mochi.facing = dxMochi >= 0 ? 1 : -1;
-          sim.mochi.walkTimer += dt * 8;
-        } else {
+        // Mochi companion (surface-aware + automatic pit/distance respawn!)
+        const mochiFallLimit = Math.max(p.y + 190, sim.cameraY + VIEWPORT_H + 24);
+        const distMochiToPlayer = Math.hypot(p.x - sim.mochi.x, p.y - sim.mochi.y);
+        if (sim.mochi.y > mochiFallLimit || distMochiToPlayer > 460) {
+          sim.mochi.x = p.x - p.facing * 50;
+          sim.mochi.y = p.y + p.h - 42;
+          sim.mochi.vy = 0;
           sim.mochi.facing = p.facing;
+          spawnBurst(sim.mochi.x + 20, sim.mochi.y + 20, ['#FDE047', '#FF9EB5', '#FFFFFF'], 12);
+        } else {
+          const targetMochiX = p.x - p.facing * 54;
+          const dxMochi = targetMochiX - sim.mochi.x;
+          if (Math.abs(dxMochi) > 6) {
+            sim.mochi.x += dxMochi * Math.min(1, dt * 5.2);
+            sim.mochi.facing = dxMochi >= 0 ? 1 : -1;
+            sim.mochi.walkTimer += dt * 8;
+          } else {
+            sim.mochi.facing = p.facing;
+          }
+          const mochiSurfY = findCompanionSurfaceY(sim.mochi.x + 20, 42, p.y);
+          if (mochiSurfY !== null) {
+            sim.mochi.vy = 0;
+            const targetMochiY = p.onGround ? mochiSurfY : Math.min(mochiSurfY, p.y + 24);
+            sim.mochi.y += (targetMochiY - sim.mochi.y) * Math.min(1, dt * 6);
+          } else if (!p.onGround && sim.mochi.y < p.y + 34) {
+            sim.mochi.vy = 0;
+            sim.mochi.y += (p.y + 24 - sim.mochi.y) * Math.min(1, dt * 5);
+          } else {
+            sim.mochi.vy = Math.min(680, sim.mochi.vy + 1150 * dt);
+            sim.mochi.y += sim.mochi.vy * dt;
+          }
         }
-        const mochiSurfaceY = findSafeSurfaceY(level, sim.mochi.x + 20, 42);
-        const targetMochiY = p.onGround ? mochiSurfaceY : Math.min(mochiSurfaceY, p.y + 24);
-        sim.mochi.y += (targetMochiY - sim.mochi.y) * Math.min(1, dt * 6);
 
         // Closest interactive prop & puzzle (accounts for custom pixelScale!)
         const playerCenter = p.x + p.w / 2;
@@ -2673,12 +3108,21 @@ export function PlatformerCanvas({
           if (pt.life <= 0) sim.particles.splice(i, 1);
         }
 
-        // Camera
-        const targetCamX = Math.max(
-          0,
-          Math.min(level.worldWidth - VIEWPORT_W, p.x - VIEWPORT_W * 0.36)
-        );
-        sim.cameraX += (targetCamX - sim.cameraX) * Math.min(1, dt * 8);
+        // Camera (centers main character when followCamera is ON; stays fixed when OFF)
+        if (followCameraRef.current) {
+          const idealCamX = p.x + p.w / 2 - VIEWPORT_W / 2;
+          const targetCamX = level.unlimitedSpace
+            ? idealCamX
+            : level.unlimitedWorld
+              ? Math.max(0, idealCamX)
+              : Math.max(0, Math.min(Math.max(0, level.worldWidth - VIEWPORT_W), idealCamX));
+          const idealCamY = p.y + p.h / 2 - VIEWPORT_H / 2;
+          const targetCamY = level.unlimitedSpace
+            ? idealCamY
+            : Math.min(0, p.y + p.h / 2 - VIEWPORT_H * 0.45);
+          sim.cameraX += (targetCamX - sim.cameraX) * Math.min(1, dt * 8);
+          sim.cameraY += (targetCamY - sim.cameraY) * Math.min(1, dt * 8);
+        }
       }
 
       // ================== RENDER ==================
@@ -2689,16 +3133,19 @@ export function PlatformerCanvas({
         sim.time,
         weatherRef.current,
         weather.skyTint,
-        seasonRef.current
+        seasonRef.current,
+        sim.cameraY
       );
 
-      ctx.save();
-      ctx.translate(-Math.round(sim.cameraX), 0);
-
-      // Ground tiles: custom 48x48 Mario terrain OR classic flat campaign ground
+      // Ground tiles: custom 48x48 Mario terrain (rendered in screen space) OR classic flat campaign ground
       if (level.customTerrain) {
-        drawTerrainGrid(ctx, level, sim.cameraX, sim.time, seasonRef.current);
-      } else {
+        drawTerrainGrid(ctx, level, sim.cameraX, sim.time, seasonRef.current, sim.cameraY);
+      }
+
+      ctx.save();
+      ctx.translate(-Math.round(sim.cameraX), -Math.round(sim.cameraY));
+
+      if (!level.customTerrain) {
         const tileSize = 16 * PIXEL_SCALE;
         const startTile = Math.floor(sim.cameraX / tileSize) * tileSize;
         const groundSpr = SPRITE_MAP[level.groundTileId];
@@ -2711,12 +3158,13 @@ export function PlatformerCanvas({
               isSeasonAdaptedSprite(level.groundTileId)
             )
           : null;
+        const floorBottom = Math.max(VIEWPORT_H, sim.cameraY + VIEWPORT_H + 40);
         for (let gx = startTile; gx < sim.cameraX + VIEWPORT_W + tileSize; gx += tileSize) {
           if (groundCanvas) {
             ctx.drawImage(groundCanvas, Math.round(gx), GROUND_Y);
           }
           ctx.fillStyle = level.floorAccentColor;
-          ctx.fillRect(gx, GROUND_Y + tileSize, tileSize, VIEWPORT_H - (GROUND_Y + tileSize));
+          ctx.fillRect(gx, GROUND_Y + tileSize, tileSize, Math.max(0, floorBottom - (GROUND_Y + tileSize)));
         }
       }
 
@@ -2749,16 +3197,341 @@ export function PlatformerCanvas({
         }
       }
 
-      // Background living props (seasonal + swaying foliage)
-      for (const prop of level.props) {
-        if (prop.layer !== 'bg') continue;
-        drawLivingSprite(ctx, prop.spriteId, Math.floor(sim.time * 2.5), prop.x, prop.y, {
-          scale: getEffectiveScale(prop),
-          seasonId: seasonRef.current,
-          time: sim.time,
-          swayImpulse: sim.swayImpulses[prop.id] || 0,
-        });
-      }
+      // Unified Layer & Z-Order Entity Renderer ('bg' -> 'mid' -> Kira/Mochi -> 'fg')
+      const renderLayerPass = (targetLayer: ObjectLayer) => {
+        const items: Array<{ zIndex: number; baseOrder: number; draw: () => void }> = [];
+        let order = 0;
+
+        for (const prop of level.props) {
+          const lay: ObjectLayer = prop.layer || 'mid';
+          const ord = order++;
+          if (lay !== targetLayer) continue;
+          items.push({
+            zIndex: prop.zIndex ?? 0,
+            baseOrder: ord,
+            draw: () => {
+              const sc = getEffectiveScale(prop);
+              const spr = SPRITE_MAP[prop.spriteId];
+              const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
+              const cx = prop.x + (dims.width * sc) / 2;
+
+              if (lay !== 'bg' && prop.isLantern) {
+                const glowRadius = weatherRef.current === 'kabut_semar' ? 95 : 54;
+                const cy = prop.y + (dims.height * sc) * 0.45;
+                const grad = ctx.createRadialGradient(cx, cy, 6, cx, cy, glowRadius);
+                grad.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
+                grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
+                ctx.fill();
+              }
+
+              drawLivingSprite(ctx, prop.spriteId, Math.floor(sim.time * 2.5), prop.x, prop.y, {
+                scale: sc,
+                seasonId: seasonRef.current,
+                time: sim.time,
+                swayImpulse: sim.swayImpulses[prop.id] || 0,
+              });
+
+              if (lay !== 'bg') {
+                const isMission =
+                  prop.isMissionTrigger && !missionDoneRef.current && level.gameMode !== 'survival';
+                const isRelief =
+                  prop.isReliefTrigger && !curRpg.solvedReliefs.includes(`relief-${stageId}`);
+                const isNpc = Boolean(prop.npcId);
+                if (sim.nearbyPropId === prop.id || isMission || isRelief || isNpc) {
+                  const bob = Math.sin(sim.time * 5) * 4;
+                  const bx = Math.round(cx - 15);
+                  const by = Math.round(prop.y - 30 + bob);
+                  const bw = 30;
+                  const bh = 24;
+
+                  ctx.fillStyle = isMission
+                    ? '#FF6B8B'
+                    : isRelief
+                      ? '#A855F7'
+                      : isNpc
+                        ? '#FDE047'
+                        : '#38BDF8';
+                  ctx.fillRect(bx, by, bw, bh);
+                  ctx.strokeStyle = '#3B2F4A';
+                  ctx.lineWidth = 2;
+                  ctx.strokeRect(bx, by, bw, bh);
+                  ctx.fillStyle = '#3B2F4A';
+                  ctx.fillRect(Math.round(cx - 3), by + bh, 6, 3);
+
+                  if (isMission) {
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(bx + 6, by + 5, 11, 14);
+                    ctx.fillStyle = '#FDE047';
+                    ctx.fillRect(bx + 12, by + 3, 12, 14);
+                    ctx.strokeStyle = '#3B2F4A';
+                    ctx.lineWidth = 1.5;
+                    ctx.strokeRect(bx + 12, by + 3, 12, 14);
+                    ctx.fillStyle = '#FF6B8B';
+                    ctx.fillRect(bx + 16, by + 8, 4, 4);
+                  } else if (isRelief) {
+                    ctx.fillStyle = '#FDE047';
+                    ctx.fillRect(bx + 11, by + 4, 8, 16);
+                    ctx.fillRect(bx + 7, by + 8, 16, 8);
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(bx + 13, by + 10, 4, 4);
+                  } else if (isNpc) {
+                    ctx.fillStyle = '#3B2F4A';
+                    const dotPulse = Math.floor(sim.time * 4) % 3;
+                    for (let d = 0; d < 3; d++) {
+                      ctx.fillRect(bx + 6 + d * 7, by + (d === dotPulse ? 9 : 11), 4, 4);
+                    }
+                  } else {
+                    ctx.strokeStyle = '#FFFFFF';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(bx + 8, by + 5, 9, 9);
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(bx + 16, by + 13, 6, 3);
+                  }
+                }
+              }
+            },
+          });
+        }
+
+        for (const pt of sim.portals) {
+          const ord = order++;
+          if (pt.layer !== targetLayer) continue;
+          items.push({
+            zIndex: pt.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              const pcx = pt.x + pt.w / 2;
+              const pcy = pt.y + pt.h / 2;
+              const auraR = Math.max(pt.w, pt.h) * (0.55 + Math.sin(sim.time * 4) * 0.06);
+              const grad = ctx.createRadialGradient(pcx, pcy, 4, pcx, pcy, auraR);
+              grad.addColorStop(0, 'rgba(168, 85, 247, 0.36)');
+              grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+              ctx.fillStyle = grad;
+              ctx.beginPath();
+              ctx.arc(pcx, pcy, auraR, 0, Math.PI * 2);
+              ctx.fill();
+              drawSprite(ctx, pt.spriteId, Math.floor(sim.time * 4), pt.x, pt.y, false, pt.scale);
+            },
+          });
+        }
+
+        for (const mp of sim.movingPlatforms) {
+          const ord = order++;
+          if (mp.layer !== targetLayer) continue;
+          items.push({
+            zIndex: mp.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              drawSprite(ctx, mp.spriteId, Math.floor(sim.time * 2), mp.x, mp.y, false, mp.scale);
+            },
+          });
+        }
+
+        for (const hz of sim.hazards) {
+          const ord = order++;
+          if (hz.layer !== targetLayer) continue;
+          items.push({
+            zIndex: hz.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              if (hz.disabled) {
+                ctx.save();
+                ctx.globalAlpha = 0.25;
+                drawSprite(ctx, hz.spriteId, 0, hz.x, hz.y + 4, false, hz.scale);
+                ctx.restore();
+              } else if (hz.spriteId === 'hazard_laser_siber') {
+                if (!hz.active) {
+                  ctx.save();
+                  ctx.globalAlpha = 0.55;
+                  drawSprite(ctx, hz.spriteId, 1, hz.x, hz.y, false, hz.scale);
+                  ctx.restore();
+                } else {
+                  drawSprite(ctx, hz.spriteId, 0, hz.x, hz.y, false, hz.scale);
+                }
+              } else {
+                drawSprite(ctx, hz.spriteId, Math.floor(sim.time * 5), hz.x, hz.y, false, hz.scale);
+              }
+            },
+          });
+        }
+
+        for (const pz of sim.puzzles) {
+          const ord = order++;
+          if (pz.layer !== targetLayer) continue;
+          items.push({
+            zIndex: pz.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              if (pz.spriteId === 'puzzle_saklar') {
+                drawSprite(ctx, pz.spriteId, pz.solved ? 1 : 0, pz.x, pz.y, false, pz.scale);
+              } else {
+                drawSprite(ctx, pz.spriteId, Math.floor(sim.time * 2), pz.x, pz.y, false, pz.scale);
+                if (!pz.solved) {
+                  const bob = Math.sin(sim.time * 5) * 4;
+                  const bx = Math.round(pz.x + pz.w / 2 - 13);
+                  const by = Math.round(pz.y - 26 + bob);
+                  ctx.fillStyle = '#FDE047';
+                  ctx.fillRect(bx, by, 26, 20);
+                  ctx.strokeStyle = '#3B2F4A';
+                  ctx.lineWidth = 2;
+                  ctx.strokeRect(bx, by, 26, 20);
+                  ctx.fillStyle = '#3B2F4A';
+                  ctx.font = 'bold 12px monospace';
+                  ctx.textAlign = 'center';
+                  ctx.fillText('?', bx + 13, by + 14);
+                }
+              }
+            },
+          });
+        }
+
+        for (const gt of sim.gates) {
+          const ord = order++;
+          if (gt.layer !== targetLayer) continue;
+          items.push({
+            zIndex: gt.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              if (gt.open) {
+                ctx.save();
+                ctx.globalAlpha = 0.28;
+                drawSprite(ctx, gt.spriteId, 1, gt.x, gt.y, false, gt.scale);
+                ctx.restore();
+              } else {
+                drawSprite(ctx, gt.spriteId, Math.floor(sim.time * 2), gt.x, gt.y, false, gt.scale);
+              }
+            },
+          });
+        }
+
+        for (const b of sim.blocks) {
+          const ord = order++;
+          if (b.layer !== targetLayer) continue;
+          items.push({
+            zIndex: b.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              const spriteKey = b.used ? 'tile_blok_bata' : b.spriteId;
+              const frame =
+                b.spriteId === 'platform_pegas'
+                  ? b.bumpY > 0
+                    ? 1
+                    : 0
+                  : Math.floor(sim.time * 4);
+              drawLivingSprite(ctx, spriteKey, frame, b.x, b.y + b.bumpY, {
+                scale: b.scale,
+                seasonId: seasonRef.current,
+                time: sim.time,
+              });
+            },
+          });
+        }
+
+        for (const c of sim.collectibles) {
+          const ord = order++;
+          if (c.collected || c.layer !== targetLayer) continue;
+          items.push({
+            zIndex: c.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              const bob = Math.sin(sim.time * 4 + c.x * 0.02) * 4;
+              if (c.trophyId) {
+                ctx.fillStyle = 'rgba(253, 224, 71, 0.35)';
+                ctx.beginPath();
+                ctx.arc(c.x + c.w / 2, c.y + c.h / 2 + bob, 24 + Math.sin(sim.time * 6) * 3, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              drawSprite(ctx, c.spriteId, Math.floor(sim.time * 4), c.x, c.y + bob, false, c.scale);
+            },
+          });
+        }
+
+        for (const an of sim.animals) {
+          const ord = order++;
+          if (an.layer !== targetLayer) continue;
+          items.push({
+            zIndex: an.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              const animSpeed = an.tamed ? 5 : 4;
+              const bob =
+                an.tamed && an.moodTimer > 0 ? Math.abs(Math.sin(sim.time * 8 + an.phase)) * -4 : 0;
+              if (an.stunnedTimer > 0) {
+                ctx.save();
+                ctx.globalAlpha = 0.45;
+                drawSprite(ctx, an.spriteId, Math.floor(sim.time * animSpeed), an.x, an.y + bob, an.dir < 0, an.scale);
+                ctx.restore();
+              } else {
+                drawSprite(ctx, an.spriteId, Math.floor(sim.time * animSpeed), an.x, an.y + bob, an.dir < 0, an.scale);
+              }
+              if (an.tamed) {
+                const hx = Math.round(an.x + an.w / 2 - 4);
+                const hy = Math.round(an.y - 12 + bob);
+                ctx.fillStyle = an.moodTimer > 0 ? '#FF6B8B' : '#FF9EB5';
+                ctx.fillRect(hx, hy, 4, 4);
+                ctx.fillRect(hx + 5, hy, 4, 4);
+                ctx.fillRect(hx + 1, hy + 3, 7, 4);
+                ctx.fillRect(hx + 3, hy + 6, 3, 2);
+              } else if (sim.nearbyAnimalId === an.id) {
+                const bx = Math.round(an.x + an.w / 2 - 12);
+                const by = Math.round(an.y - 26 + Math.sin(sim.time * 5) * 3);
+                ctx.fillStyle = '#DCFCE7';
+                ctx.fillRect(bx, by, 24, 18);
+                ctx.strokeStyle = '#3B2F4A';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(bx, by, 24, 18);
+                ctx.fillStyle = '#FF6B8B';
+                ctx.fillRect(bx + 8, by + 5, 8, 8);
+              }
+            },
+          });
+        }
+
+        for (const e of sim.enemies) {
+          const ord = order++;
+          if (!e.alive || e.layer !== targetLayer) continue;
+          items.push({
+            zIndex: e.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              drawSprite(ctx, e.spriteId, Math.floor(sim.time * 4), e.x - 4, e.y - 4, e.dir < 0, e.scale);
+            },
+          });
+        }
+
+        for (const bs of sim.bosses) {
+          const ord = order++;
+          if (!bs.alive || bs.layer !== targetLayer) continue;
+          items.push({
+            zIndex: bs.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              const flashHide = bs.hurtTimer > 0 && Math.floor(bs.hurtTimer * 20) % 2 === 0;
+              if (!flashHide) {
+                drawSprite(ctx, bs.spriteId, Math.floor(sim.time * 4), bs.x, bs.y, bs.dir < 0, bs.scale);
+              }
+              const barW = Math.max(54, bs.w * 0.85);
+              const barX = Math.round(bs.x + (bs.w - barW) / 2);
+              const barY = Math.round(bs.y - 14);
+              ctx.fillStyle = '#3B2F4A';
+              ctx.fillRect(barX - 2, barY - 2, barW + 4, 9);
+              ctx.fillStyle = '#FEE2E2';
+              ctx.fillRect(barX, barY, barW, 5);
+              ctx.fillStyle = '#FF6B8B';
+              ctx.fillRect(barX, barY, Math.round(barW * (bs.hp / bs.maxHp)), 5);
+            },
+          });
+        }
+
+        items.sort((a, b) => (a.zIndex !== b.zIndex ? a.zIndex - b.zIndex : a.baseOrder - b.baseOrder));
+        for (const item of items) item.draw();
+      };
+
+      // Background Layer Pass ('bg')
+      renderLayerPass('bg');
 
       // Secret Legend Chest / Marker if read in Kitab Legenda Lokal (campaign stages only)
       if (!level.customWorldId && stageLegend && curRpg.readLegends.includes(stageLegend.id)) {
@@ -2778,239 +3551,13 @@ export function PlatformerCanvas({
         }
       }
 
-      // Midground props & NPCs + Lantern radial lighting + Living Sway + Icon-only indicators
-      for (const prop of level.props) {
-        if (prop.layer !== 'mid') continue;
-        const sc = getEffectiveScale(prop);
-        const spr = SPRITE_MAP[prop.spriteId];
-        const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
-        const cx = prop.x + (dims.width * sc) / 2;
-
-        if (prop.isLantern) {
-          const glowRadius = weatherRef.current === 'kabut_semar' ? 95 : 54;
-          const cy = prop.y + (dims.height * sc) * 0.45;
-          const grad = ctx.createRadialGradient(cx, cy, 6, cx, cy, glowRadius);
-          grad.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
-          grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        drawLivingSprite(ctx, prop.spriteId, Math.floor(sim.time * 2.5), prop.x, prop.y, {
-          scale: sc,
-          seasonId: seasonRef.current,
-          time: sim.time,
-          swayImpulse: sim.swayImpulses[prop.id] || 0,
-        });
-
-        const isMission = prop.isMissionTrigger && !missionDoneRef.current && level.gameMode !== 'survival';
-        const isRelief = prop.isReliefTrigger && !curRpg.solvedReliefs.includes(`relief-${stageId}`);
-        const isNpc = Boolean(prop.npcId);
-        if (sim.nearbyPropId === prop.id || isMission || isRelief || isNpc) {
-          const bob = Math.sin(sim.time * 5) * 4;
-          const bx = Math.round(cx - 15);
-          const by = Math.round(prop.y - 30 + bob);
-          const bw = 30;
-          const bh = 24;
-
-          ctx.fillStyle = isMission
-            ? '#FF6B8B'
-            : isRelief
-              ? '#A855F7'
-              : isNpc
-                ? '#FDE047'
-                : '#38BDF8';
-          ctx.fillRect(bx, by, bw, bh);
-          ctx.strokeStyle = '#3B2F4A';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(bx, by, bw, bh);
-          ctx.fillStyle = '#3B2F4A';
-          ctx.fillRect(Math.round(cx - 3), by + bh, 6, 3);
-
-          if (isMission) {
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(bx + 6, by + 5, 11, 14);
-            ctx.fillStyle = '#FDE047';
-            ctx.fillRect(bx + 12, by + 3, 12, 14);
-            ctx.strokeStyle = '#3B2F4A';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(bx + 12, by + 3, 12, 14);
-            ctx.fillStyle = '#FF6B8B';
-            ctx.fillRect(bx + 16, by + 8, 4, 4);
-          } else if (isRelief) {
-            ctx.fillStyle = '#FDE047';
-            ctx.fillRect(bx + 11, by + 4, 8, 16);
-            ctx.fillRect(bx + 7, by + 8, 16, 8);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(bx + 13, by + 10, 4, 4);
-          } else if (isNpc) {
-            ctx.fillStyle = '#3B2F4A';
-            const dotPulse = Math.floor(sim.time * 4) % 3;
-            for (let d = 0; d < 3; d++) {
-              ctx.fillRect(bx + 6 + d * 7, by + (d === dotPulse ? 9 : 11), 4, 4);
-            }
-          } else {
-            ctx.strokeStyle = '#FFFFFF';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(bx + 8, by + 5, 9, 9);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(bx + 16, by + 13, 6, 3);
-          }
-        }
-      }
-
-      // Monster Portals (pulsing magic aura + animated portal)
-      for (const pt of sim.portals) {
-        const pcx = pt.x + pt.w / 2;
-        const pcy = pt.y + pt.h / 2;
-        const auraR = Math.max(pt.w, pt.h) * (0.55 + Math.sin(sim.time * 4) * 0.06);
-        const grad = ctx.createRadialGradient(pcx, pcy, 4, pcx, pcy, auraR);
-        grad.addColorStop(0, 'rgba(168, 85, 247, 0.36)');
-        grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(pcx, pcy, auraR, 0, Math.PI * 2);
-        ctx.fill();
-        drawSprite(ctx, pt.spriteId, Math.floor(sim.time * 4), pt.x, pt.y, false, pt.scale);
-      }
-
-      // Moving Platforms
-      for (const mp of sim.movingPlatforms) {
-        drawSprite(ctx, mp.spriteId, Math.floor(sim.time * 2), mp.x, mp.y, false, mp.scale);
-      }
-
-      // Hazards / Ranjau / Lumpur / Lava / Api
-      for (const hz of sim.hazards) {
-        if (hz.disabled) {
-          ctx.save();
-          ctx.globalAlpha = 0.25;
-          drawSprite(ctx, hz.spriteId, 0, hz.x, hz.y + 4, false, hz.scale);
-          ctx.restore();
-        } else {
-          drawSprite(ctx, hz.spriteId, Math.floor(sim.time * 5), hz.x, hz.y, false, hz.scale);
-        }
-      }
-
-      // Puzzles & Floor Switches
-      for (const pz of sim.puzzles) {
-        if (pz.spriteId === 'puzzle_saklar') {
-          drawSprite(ctx, pz.spriteId, pz.solved ? 1 : 0, pz.x, pz.y, false, pz.scale);
-        } else {
-          drawSprite(ctx, pz.spriteId, Math.floor(sim.time * 2), pz.x, pz.y, false, pz.scale);
-          if (!pz.solved) {
-            const bob = Math.sin(sim.time * 5) * 4;
-            const bx = Math.round(pz.x + pz.w / 2 - 13);
-            const by = Math.round(pz.y - 26 + bob);
-            ctx.fillStyle = '#FDE047';
-            ctx.fillRect(bx, by, 26, 20);
-            ctx.strokeStyle = '#3B2F4A';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(bx, by, 26, 20);
-            ctx.fillStyle = '#3B2F4A';
-            ctx.font = 'bold 12px monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText('?', bx + 13, by + 14);
-          }
-        }
-      }
-
-      // Locked / Opened Gates
-      for (const gt of sim.gates) {
-        if (gt.open) {
-          ctx.save();
-          ctx.globalAlpha = 0.28;
-          drawSprite(ctx, gt.spriteId, 1, gt.x, gt.y, false, gt.scale);
-          ctx.restore();
-        } else {
-          drawSprite(ctx, gt.spriteId, Math.floor(sim.time * 2), gt.x, gt.y, false, gt.scale);
-        }
-      }
-
-      // Blocks
-      for (const b of sim.blocks) {
-        const spriteKey = b.used ? 'tile_blok_bata' : b.spriteId;
-        const frame = b.spriteId === 'tile_blok_tanya' && !b.used ? Math.floor(sim.time * 3) : 0;
-        drawSprite(ctx, spriteKey, frame, b.x, b.y + b.bumpY, false, b.scale);
-      }
-
-      // Collectibles (including Boss Trophy drops with golden halo)
-      for (const c of sim.collectibles) {
-        if (c.collected) continue;
-        const bob = Math.sin(sim.time * 4 + c.x * 0.02) * 4;
-        if (c.trophyId) {
-          ctx.fillStyle = 'rgba(253, 224, 71, 0.35)';
-          ctx.beginPath();
-          ctx.arc(c.x + c.w / 2, c.y + c.h / 2 + bob, 24 + Math.sin(sim.time * 6) * 3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        drawSprite(ctx, c.spriteId, Math.floor(sim.time * 4), c.x, c.y + bob, false, c.scale);
-      }
+      // Midground Gameplay Layer Pass ('mid')
+      renderLayerPass('mid');
 
       // Goal Flag (shown in Mission mode only)
       if (level.gameMode !== 'survival') {
         const flagBaseY = findSafeSurfaceY(level, level.goalX + 18, 34 * PIXEL_SCALE);
         drawSprite(ctx, 'item_bendera_finish', Math.floor(sim.time * 3), level.goalX, flagBaseY);
-      }
-
-      // Wildlife (Tameable companions + Nuisance critters)
-      for (const an of sim.animals) {
-        const animSpeed = an.tamed ? 5 : 4;
-        const bob =
-          an.tamed && an.moodTimer > 0 ? Math.abs(Math.sin(sim.time * 8 + an.phase)) * -4 : 0;
-        if (an.stunnedTimer > 0) {
-          ctx.save();
-          ctx.globalAlpha = 0.45;
-          drawSprite(ctx, an.spriteId, Math.floor(sim.time * animSpeed), an.x, an.y + bob, an.dir < 0, an.scale);
-          ctx.restore();
-        } else {
-          drawSprite(ctx, an.spriteId, Math.floor(sim.time * animSpeed), an.x, an.y + bob, an.dir < 0, an.scale);
-        }
-        // Cute indicator above tamed/nearby tameable animal
-        if (an.tamed) {
-          const hx = Math.round(an.x + an.w / 2 - 4);
-          const hy = Math.round(an.y - 12 + bob);
-          ctx.fillStyle = an.moodTimer > 0 ? '#FF6B8B' : '#FF9EB5';
-          ctx.fillRect(hx, hy, 4, 4);
-          ctx.fillRect(hx + 5, hy, 4, 4);
-          ctx.fillRect(hx + 1, hy + 3, 7, 4);
-          ctx.fillRect(hx + 3, hy + 6, 3, 2);
-        } else if (sim.nearbyAnimalId === an.id) {
-          const bx = Math.round(an.x + an.w / 2 - 12);
-          const by = Math.round(an.y - 26 + Math.sin(sim.time * 5) * 3);
-          ctx.fillStyle = '#DCFCE7';
-          ctx.fillRect(bx, by, 24, 18);
-          ctx.strokeStyle = '#3B2F4A';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(bx, by, 24, 18);
-          ctx.fillStyle = '#FF6B8B';
-          ctx.fillRect(bx + 8, by + 5, 8, 8);
-        }
-      }
-
-      // Enemies
-      for (const e of sim.enemies) {
-        if (!e.alive) continue;
-        drawSprite(ctx, e.spriteId, Math.floor(sim.time * 4), e.x - 4, e.y - 4, e.dir < 0, e.scale);
-      }
-
-      // Bosses + floating HP mini-bar
-      for (const bs of sim.bosses) {
-        if (!bs.alive) continue;
-        const flashHide = bs.hurtTimer > 0 && Math.floor(bs.hurtTimer * 20) % 2 === 0;
-        if (!flashHide) {
-          drawSprite(ctx, bs.spriteId, Math.floor(sim.time * 4), bs.x, bs.y, bs.dir < 0, bs.scale);
-        }
-        const barW = Math.max(54, bs.w * 0.85);
-        const barX = Math.round(bs.x + (bs.w - barW) / 2);
-        const barY = Math.round(bs.y - 14);
-        ctx.fillStyle = '#3B2F4A';
-        ctx.fillRect(barX - 2, barY - 2, barW + 4, 9);
-        ctx.fillStyle = '#FEE2E2';
-        ctx.fillRect(barX, barY, barW, 5);
-        ctx.fillStyle = '#FF6B8B';
-        ctx.fillRect(barX, barY, Math.round(barW * (bs.hp / bs.maxHp)), 5);
       }
 
       // Boss Projectiles
@@ -3092,20 +3639,35 @@ export function PlatformerCanvas({
         );
       }
 
+      // Foreground Layer Pass ('fg' — draws cleanly in front of Kira & Mochi!)
+      renderLayerPass('fg');
+
       // Interactive Falling Leaves / Seasonal Petals
       for (const lf of sim.leaves) {
-        if (lf.x < sim.cameraX - 20 || lf.x > sim.cameraX + VIEWPORT_W + 20) continue;
+        if (
+          lf.x < sim.cameraX - 20 ||
+          lf.x > sim.cameraX + VIEWPORT_W + 20 ||
+          lf.y < sim.cameraY - 20 ||
+          lf.y > sim.cameraY + VIEWPORT_H + 20
+        ) {
+          continue;
+        }
         ctx.fillStyle = lf.color;
         ctx.fillRect(Math.round(lf.x), Math.round(lf.y), lf.size, Math.max(3, lf.size - 1));
       }
 
-      // Fireflies during Kabut Semar
+      // Fireflies during Kabut Semar (wrapped cleanly in 2D around active cameraX & cameraY)
       if (weatherRef.current === 'kabut_semar') {
         for (const ff of sim.fireflies) {
-          if (ff.x < sim.cameraX - 20 || ff.x > sim.cameraX + VIEWPORT_W + 20) continue;
+          const spanX = VIEWPORT_W + 80;
+          const spanY = VIEWPORT_H + 60;
+          const relX = (((ff.x - sim.cameraX) % spanX) + spanX) % spanX - 40;
+          const relY = (((ff.y - sim.cameraY) % spanY) + spanY) % spanY - 30;
+          const drawFfX = sim.cameraX + relX;
+          const drawFfY = sim.cameraY + relY;
           const alpha = 0.4 + 0.5 * Math.sin(sim.time * 4 + ff.phase);
           ctx.fillStyle = `rgba(253, 224, 71, ${alpha.toFixed(2)})`;
-          ctx.fillRect(Math.round(ff.x), Math.round(ff.y + Math.sin(sim.time * 2 + ff.phase) * 8), 4, 4);
+          ctx.fillRect(Math.round(drawFfX), Math.round(drawFfY + Math.sin(sim.time * 2 + ff.phase) * 8), 4, 4);
         }
       }
 
@@ -3137,18 +3699,30 @@ export function PlatformerCanvas({
       if (level.gameMode !== 'survival') {
         const missionProp = level.props.find((pr) => pr.isMissionTrigger);
         const targetWorldX = !missionDoneRef.current && missionProp ? missionProp.x : level.goalX;
+        const targetWorldY =
+          !missionDoneRef.current && missionProp
+            ? missionProp.y
+            : findSafeSurfaceY(level, level.goalX + 18, 34 * PIXEL_SCALE);
         const targetScreenX = targetWorldX - sim.cameraX;
-        if (targetScreenX > VIEWPORT_W - 24 || targetScreenX < 24) {
+        const targetScreenY = targetWorldY - sim.cameraY;
+        const outHoriz = targetScreenX > VIEWPORT_W - 24 || targetScreenX < 24;
+        const outVert = targetScreenY > VIEWPORT_H - 24 || targetScreenY < 24;
+        if (outHoriz || outVert) {
           const goRight = targetScreenX > VIEWPORT_W / 2;
-          const boxX = goRight ? VIEWPORT_W - 76 : 12;
+          const boxX = outHoriz
+            ? goRight
+              ? VIEWPORT_W - 76
+              : 12
+            : Math.max(12, Math.min(VIEWPORT_W - 76, Math.round(targetScreenX - 32)));
+          const boxY = Math.max(12, Math.min(VIEWPORT_H - 46, Math.round(targetScreenY)));
           const targetSprId = !missionDoneRef.current && missionProp ? missionProp.spriteId : 'item_bendera_finish';
           const spr = SPRITE_MAP[targetSprId];
 
           ctx.fillStyle = !missionDoneRef.current ? 'rgba(255, 240, 245, 0.94)' : 'rgba(220, 252, 231, 0.94)';
-          ctx.fillRect(boxX, 12, 64, 34);
+          ctx.fillRect(boxX, boxY, 64, 34);
           ctx.strokeStyle = '#3B2F4A';
           ctx.lineWidth = 2;
-          ctx.strokeRect(boxX, 12, 64, 34);
+          ctx.strokeRect(boxX, boxY, 64, 34);
 
           if (spr) {
             const iconCanvas = renderSpriteToCanvas(spr, 0, 1);
@@ -3156,12 +3730,12 @@ export function PlatformerCanvas({
             const scaleRatio = Math.min(22 / iconCanvas.width, 22 / iconCanvas.height, 1);
             const dw = Math.max(10, Math.round(iconCanvas.width * scaleRatio));
             const dh = Math.max(10, Math.round(iconCanvas.height * scaleRatio));
-            ctx.drawImage(iconCanvas, iconX, 12 + Math.round((34 - dh) / 2), dw, dh);
+            ctx.drawImage(iconCanvas, iconX, boxY + Math.round((34 - dh) / 2), dw, dh);
           }
 
           ctx.fillStyle = !missionDoneRef.current ? '#FF6B8B' : '#16A34A';
           const arrowX = goRight ? boxX + 40 : boxX + 10;
-          const ay = 26;
+          const ay = boxY + 14;
           ctx.fillRect(arrowX, ay, 10, 6);
           if (goRight) {
             ctx.fillRect(arrowX + 8, ay - 4, 4, 14);
@@ -3364,6 +3938,36 @@ export function PlatformerCanvas({
             <BookOpen className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">KITAB</span>
           </button>
+          <button
+            onClick={() => {
+              const next = !followCamera;
+              setFollowCamera(next);
+              followCameraRef.current = next;
+              if (next) recenterCameraNow();
+            }}
+            className={`pixel-btn px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              followCamera
+                ? 'bg-[#DDF2FD] hover:bg-[#BAE6FD] text-[#0369A1]'
+                : 'bg-[#F3EDF7] hover:bg-[#E7DDF0] text-[#5B4D6B]'
+            }`}
+            title={
+              followCamera
+                ? 'Kamera Ikut Karakter AKTIF (klik untuk lepas kamera)'
+                : 'Kamera Diam / Bebas (klik untuk ikuti karakter)'
+            }
+          >
+            <Video className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">{followCamera ? 'CAM IKUT' : 'CAM DIAM'}</span>
+          </button>
+          {!followCamera && (
+            <button
+              onClick={recenterCameraNow}
+              className="pixel-btn bg-[#FEF3C7] hover:bg-[#FDE68A] px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0"
+              title="Pusatkan Kamera ke Karakter Sekarang"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-[#B45309]" />
+            </button>
+          )}
           <button
             onClick={onOpenEditor}
             className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"

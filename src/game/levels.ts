@@ -8,7 +8,9 @@ export type BiomeTileType =
   | 'forest'
   | 'wood'
   | 'stone'
-  | 'waterfall';
+  | 'waterfall'
+  | 'water'
+  | 'fire';
 
 export interface TerrainTile {
   gx: number; // Grid column (x = gx * 48)
@@ -18,13 +20,16 @@ export interface TerrainTile {
 
 export type GameMode = 'mission' | 'survival';
 export type SeasonMode = 'auto' | 'semi' | 'panas' | 'gugur' | 'hujan';
+export type ObjectLayer = 'bg' | 'mid' | 'fg';
 
 export interface PropPlacement {
   id: string;
   spriteId: string;
   x: number;
   y: number; // Top-left Y in world coordinates (GROUND_Y = 384)
-  layer: 'bg' | 'mid';
+  layer: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number; // Integer pixel multiplier (1..6) so every pixel scales crisply without stretching
   platformTop?: boolean;
   platformOffsetY?: number;
@@ -40,11 +45,33 @@ export interface PropPlacement {
   questTag?: string;
 }
 
+export type PlatformBlockSpriteId =
+  | 'tile_blok_bata'
+  | 'tile_blok_tanya'
+  | 'tile_tanah_rumput'
+  | 'tile_dirt'
+  | 'tile_lantai_kayu'
+  | 'tile_lantai_keramik'
+  | 'tile_wood'
+  | 'tile_stone_mario'
+  | 'tile_forest'
+  | 'tile_desert'
+  | 'platform_rumput'
+  | 'platform_lantai'
+  | 'platform_tanah'
+  | 'platform_air'
+  | 'platform_api'
+  | 'platform_es_licin'
+  | 'platform_pegas';
+
 export interface PlatformBlock {
   id: string;
-  spriteId: 'tile_blok_bata' | 'tile_blok_tanya';
+  spriteId: PlatformBlockSpriteId;
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   used?: boolean;
   rewardText?: string;
@@ -66,6 +93,9 @@ export interface CollectibleItem {
     | 'trophy_bros_ratu';
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   points: number;
   consumableId?: 'kantin_bento' | 'kantin_susu' | 'kantin_jus';
@@ -89,6 +119,9 @@ export interface EnemySpawn {
   spriteId: EnemySpriteId;
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   minX: number;
   maxX: number;
@@ -102,25 +135,42 @@ export type HazardSpriteId =
   | 'hazard_lumpur_lambat'
   | 'hazard_lava'
   | 'hazard_api'
-  | 'hazard_duri_besi';
+  | 'hazard_duri_besi'
+  | 'hazard_bola_api'
+  | 'hazard_batu_gelinding'
+  | 'hazard_arus_air'
+  | 'hazard_kabut_racun'
+  | 'hazard_duri_gantung'
+  | 'hazard_laser_siber';
 
 export interface HazardPlacement {
   id: string;
   spriteId: HazardSpriteId;
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   disabledBySwitchId?: string;
 }
 
+export type MovingPlatformSpriteId =
+  | 'platform_awan_gerak'
+  | 'platform_kayu_gerak'
+  | 'platform_rumput_gerak';
+
 export interface MovingPlatformPlacement {
   id: string;
-  spriteId: 'platform_awan_gerak';
+  spriteId: MovingPlatformSpriteId;
   x: number;
   y: number;
   endX: number;
   endY: number;
   speed: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
 }
 
@@ -129,6 +179,9 @@ export interface PuzzlePlacement {
   spriteId: 'puzzle_prasasti' | 'puzzle_saklar';
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   unlocksGateId?: string;
   disablesHazards?: boolean;
@@ -143,6 +196,9 @@ export interface GatePlacement {
   spriteId: 'obstacle_gerbang_teka';
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   label?: string;
 }
@@ -152,6 +208,9 @@ export interface MonsterPortalPlacement {
   spriteId: 'portal_monster';
   x: number;
   y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   spawnPool: EnemySpriteId[];
   intervalSec: number;
@@ -179,6 +238,9 @@ export interface AnimalPlacement {
   minX: number;
   maxX: number;
   speed: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   behavior: 'tameable' | 'nuisance';
   buffType?: 'speed' | 'regen' | 'magnet' | 'dance';
@@ -215,6 +277,9 @@ export interface BossSpawn {
   maxHp: number;
   speed: number;
   attackStyle: 'hop_slam' | 'spam_shot';
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
   pixelScale?: number;
   rewardStars: number;
   dropCollectible?: BossCollectibleDrop;
@@ -266,6 +331,9 @@ export interface LevelConfig {
   subtitle: string;
   missionName: string;
   worldWidth: number;
+  unlimitedWorld?: boolean;
+  unlimitedSpace?: boolean;
+  cameraFollow?: boolean;
   groundTileId:
     | 'tile_lantai_kayu'
     | 'tile_tanah_rumput'
@@ -286,6 +354,7 @@ export interface LevelConfig {
   backdropStyle?: 'alam' | 'kelas' | 'kantin' | 'lab' | 'candi' | 'senja';
   weatherMode?: 'auto' | 'surya' | 'dewi_sri' | 'bayu' | 'kabut_semar';
   spawnX: number;
+  spawnY?: number;
   goalX: number;
   introHint: string;
   waterZones?: Array<{ x: number; width: number; label: string }>;
@@ -325,6 +394,10 @@ export function getTerrainTileSpriteId(tileType: BiomeTileType): string {
       return 'tile_stone_mario';
     case 'waterfall':
       return 'tile_waterfall';
+    case 'water':
+      return 'tile_water';
+    case 'fire':
+      return 'tile_fire';
     case 'grass':
     default:
       return 'tile_tanah_rumput';

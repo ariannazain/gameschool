@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
@@ -8,6 +10,7 @@ import {
   Eraser,
   Flag,
   Grid,
+  Infinity as InfinityIcon,
   LassoSelect,
   Layers,
   Maximize2,
@@ -24,6 +27,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  Video,
   Waves,
 } from 'lucide-react';
 import {
@@ -39,7 +43,10 @@ import {
   LEVELS,
   LevelConfig,
   MonsterPortalPlacement,
+  MovingPlatformSpriteId,
+  ObjectLayer,
   PIXEL_SCALE,
+  PlatformBlockSpriteId,
   SeasonMode,
   STAGE_ORDER,
   StageId,
@@ -49,6 +56,31 @@ import {
   VIEWPORT_W,
   getEffectiveScale,
 } from '../game/levels';
+import {
+  DragOrigin,
+  ObjectClipboardData,
+  OrderedEntityInfo,
+  SelectionRef,
+  buildDragOrigins,
+  copyEntitiesToClipboard,
+  countClipboardItems,
+  deleteEntitiesFromLevel,
+  ensureUnlimitedWidth,
+  expandSelectionWithGroups,
+  getGroupMembers,
+  getItemDims,
+  getOrderedEntities,
+  getSelectionBounds,
+  getSelectionRect,
+  indexById,
+  isSelectableEntity,
+  moveSelectionFromOrigins,
+  pasteClipboardEntities,
+  reorderEntitiesZ,
+  selectionKey,
+  setEntitiesGroup,
+  setEntitiesLayer,
+} from '../utils/editorEntities';
 import {
   BIOME_BRUSH_OPTIONS,
   CustomWorldEntry,
@@ -80,7 +112,7 @@ import {
   getResolvedSideQuest,
   getResolvedStageCards,
 } from '../game/rpgTypes';
-import { getSpriteDimensions, renderSpriteToCanvas } from '../assets/pixelPalette';
+import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { PixelSpritePreview } from './PixelSpritePreview';
 import { drawDetailedBackdrop } from '../utils/backdropRenderer';
@@ -119,23 +151,7 @@ type EditorMode =
   | 'area_copy'
   | 'erase';
 
-type StudioTab = 'palette' | 'theme' | 'characters' | 'missions';
-
-type SelectionRef =
-  | { kind: 'prop'; id: string }
-  | { kind: 'block'; id: string }
-  | { kind: 'collectible'; id: string }
-  | { kind: 'enemy'; id: string }
-  | { kind: 'hazard'; id: string }
-  | { kind: 'movingPlatform'; id: string }
-  | { kind: 'puzzle'; id: string }
-  | { kind: 'gate'; id: string }
-  | { kind: 'portal'; id: string }
-  | { kind: 'animal'; id: string }
-  | { kind: 'boss'; id: string }
-  | { kind: 'water'; index: number }
-  | { kind: 'spawn' }
-  | { kind: 'goal' };
+type StudioTab = 'palette' | 'layers' | 'theme' | 'characters' | 'missions';
 
 interface AreaBox {
   x1: number;
@@ -225,6 +241,7 @@ export function EnvironmentEditor({
   const [showCreateWorldModal, setShowCreateWorldModal] = useState(false);
   const [newWorldNameInput, setNewWorldNameInput] = useState('');
   const [newWorldTemplate, setNewWorldTemplate] = useState<WorldTemplateDef['id']>('kosong');
+  const [newWorldEmptyFloor, setNewWorldEmptyFloor] = useState(false);
 
   const [stageId, setStageId] = useState<StageId>(initialStage);
   const [draft, setDraft] = useState<LevelConfig>(() =>
@@ -245,9 +262,23 @@ export function EnvironmentEditor({
   const [areaClipboard, setAreaClipboard] = useState<AreaClipboardData | null>(null);
   const [pasteMode, setPasteMode] = useState(false);
 
-  const [selection, setSelection] = useState<SelectionRef | null>(null);
+  const [selectedItems, setSelectedItems] = useState<SelectionRef[]>([]);
+  const [objectClipboard, setObjectClipboard] = useState<ObjectClipboardData | null>(null);
+  const [layerFilter, setLayerFilter] = useState<'all' | ObjectLayer | 'grouped'>('all');
+  const [selectMarqueeBox, setSelectMarqueeBox] = useState<AreaBox | null>(null);
+  const selection: SelectionRef | null = selectedItems.length === 1 ? selectedItems[0] : null;
+  const setSelection = (sel: SelectionRef | null) => {
+    setSelectedItems(sel ? [sel] : []);
+  };
   const [snapGrid, setSnapGrid] = useState(true);
   const [cameraX, setCameraX] = useState(0);
+  const [cameraY, setCameraY] = useState(0);
+  const [cameraFollowChar, setCameraFollowChar] = useState<boolean>(() => {
+    const initLvl = initialWorldEntry
+      ? initialWorldEntry.level
+      : (customLevels[initialStage] ?? LEVELS[initialStage]);
+    return initLvl.cameraFollow ?? true;
+  });
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   // Character & Dialog Editor State
@@ -279,11 +310,12 @@ export function EnvironmentEditor({
   const terrainPaintingRef = useRef<boolean>(false);
   const lastPaintedCellRef = useRef<string | null>(null);
   const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const selectMarqueeStartRef = useRef<{ x: number; y: number } | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
-    sel: SelectionRef;
-    offsetX: number;
-    offsetY: number;
+    startWx: number;
+    startWy: number;
+    origins: DragOrigin[];
   } | null>(null);
 
   const loadNpcIntoForm = (nid: string) => {
@@ -309,26 +341,32 @@ export function EnvironmentEditor({
 
   const switchStage = (nextStage: StageId) => {
     soundFX.interact();
+    const nextLvl = cloneLevelConfig(customLevels[nextStage] ?? LEVELS[nextStage]);
     setActiveWorldId(null);
     setStageId(nextStage);
-    setDraft(cloneLevelConfig(customLevels[nextStage] ?? LEVELS[nextStage]));
+    setDraft(nextLvl);
     setSelection(null);
     setAreaBox(null);
     setPasteMode(false);
     setCameraX(0);
+    setCameraY(0);
+    setCameraFollowChar(nextLvl.cameraFollow ?? true);
     loadMissionIntoForm(nextStage);
   };
 
   const switchToCustomWorld = (entry: CustomWorldEntry) => {
     soundFX.interact();
+    const nextLvl = cloneLevelConfig(entry.level);
     setActiveWorldId(entry.id);
     setActiveTemplateId(entry.templateId);
     setCustomWorldName(entry.name);
-    setDraft(cloneLevelConfig(entry.level));
+    setDraft(nextLvl);
     setSelection(null);
     setAreaBox(null);
     setPasteMode(false);
     setCameraX(0);
+    setCameraY(0);
+    setCameraFollowChar(nextLvl.cameraFollow ?? true);
   };
 
   const buildCurrentWorldEntry = (): CustomWorldEntry => {
@@ -349,6 +387,14 @@ export function EnvironmentEditor({
   const handleCreateNewWorld = () => {
     soundFX.stageClear();
     const created = createWorldFromTemplate(newWorldTemplate, newWorldNameInput);
+    if (newWorldEmptyFloor) {
+      created.level = {
+        ...created.level,
+        customTerrain: true,
+        terrainTiles: [],
+        waterZones: [],
+      };
+    }
     onSaveCustomWorld?.(created);
     setActiveWorldId(created.id);
     setActiveTemplateId(created.templateId);
@@ -358,9 +404,16 @@ export function EnvironmentEditor({
     setAreaBox(null);
     setPasteMode(false);
     setCameraX(0);
+    setCameraY(0);
+    setCameraFollowChar(created.level.cameraFollow ?? true);
     setShowCreateWorldModal(false);
     setNewWorldNameInput('');
-    setStatusToast(`Dunia baru "${created.name}" siap dikreasikan!`);
+    setNewWorldEmptyFloor(false);
+    setStatusToast(
+      newWorldEmptyFloor
+        ? `Dunia full canvas "${created.name}" siap tanpa lantai awal!`
+        : `Dunia baru "${created.name}" siap dikreasikan!`
+    );
   };
 
   useEffect(() => {
@@ -369,13 +422,43 @@ export function EnvironmentEditor({
     return () => clearTimeout(t);
   }, [statusToast]);
 
-  const snapVal = (v: number) => (snapGrid ? Math.round(v / 12) * 12 : Math.round(v));
+  const panCameraTo = (rawNextX: number, rawNextY = cameraY) => {
+    const nextCamX = draft.unlimitedSpace
+      ? Math.round(rawNextX)
+      : Math.max(0, Math.round(rawNextX));
+    const nextCamY = draft.unlimitedSpace
+      ? Math.round(rawNextY)
+      : Math.min(0, Math.round(rawNextY));
 
-  const getItemDims = (spriteId: string, scale = PIXEL_SCALE) => {
-    const spr = SPRITE_MAP[spriteId];
-    const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
-    return { w: dims.width * scale, h: dims.height * scale };
+    if (draft.unlimitedWorld || draft.unlimitedSpace) {
+      const minNeededWidth = nextCamX + VIEWPORT_W + 480;
+      if (minNeededWidth > draft.worldWidth) {
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: Math.max(prev.worldWidth, minNeededWidth),
+        }));
+      }
+      setCameraX(nextCamX);
+    } else {
+      setCameraX(Math.min(Math.max(0, draft.worldWidth - VIEWPORT_W), nextCamX));
+    }
+    setCameraY(nextCamY);
   };
+
+  const followCharacterCamera = (nextDraft: LevelConfig) => {
+    const spawnTop =
+      typeof nextDraft.spawnY === 'number'
+        ? nextDraft.spawnY
+        : findSafeSurfaceY(nextDraft, nextDraft.spawnX, 66);
+    const targetX = Math.round(nextDraft.spawnX + 20 - VIEWPORT_W / 2);
+    const targetY = Math.round(spawnTop + 33 - VIEWPORT_H / 2);
+    panCameraTo(
+      nextDraft.unlimitedSpace ? targetX : Math.max(0, targetX),
+      nextDraft.unlimitedSpace ? targetY : Math.min(0, targetY)
+    );
+  };
+
+  const snapVal = (v: number) => (snapGrid ? Math.round(v / 12) * 12 : Math.round(v));
 
   const ensureCustomTerrainLevel = (lvl: LevelConfig): LevelConfig => {
     if (lvl.customTerrain) {
@@ -389,15 +472,25 @@ export function EnvironmentEditor({
   };
 
   const paintTerrainAt = (wx: number, wy: number, paintMode: 'biome_segment' | 'tile_grid') => {
+    const rawGx = Math.floor(wx / TILE_GRID_SIZE);
     const maxCols = Math.max(1, Math.ceil(draft.worldWidth / TILE_GRID_SIZE));
-    const gx = Math.max(0, Math.min(maxCols - 1, Math.floor(wx / TILE_GRID_SIZE)));
-    const gy = Math.max(0, Math.min(9, Math.floor(wy / TILE_GRID_SIZE)));
+    const gx = draft.unlimitedSpace
+      ? rawGx
+      : draft.unlimitedWorld
+        ? Math.max(0, rawGx)
+        : Math.max(0, Math.min(maxCols - 1, rawGx));
+    const rawGy = Math.floor(wy / TILE_GRID_SIZE);
+    const gy = draft.unlimitedSpace ? rawGy : Math.min(9, rawGy);
     const cellKey = paintMode === 'biome_segment' ? `seg-${gx}` : `tile-${gx}-${gy}`;
     if (lastPaintedCellRef.current === cellKey) return;
     lastPaintedCellRef.current = cellKey;
 
     setDraft((prev) => {
-      const base = ensureCustomTerrainLevel(prev);
+      const base0 = ensureCustomTerrainLevel(prev);
+      const base = {
+        ...base0,
+        worldWidth: ensureUnlimitedWidth(base0, (gx + 1) * TILE_GRID_SIZE),
+      };
       const currentTiles = base.terrainTiles || [];
 
       if (paintMode === 'biome_segment') {
@@ -438,6 +531,34 @@ export function EnvironmentEditor({
     });
   };
 
+  const eraseTerrainAt = (wx: number, wy: number, wholeColumn = false) => {
+    const rawGx = Math.floor(wx / TILE_GRID_SIZE);
+    const maxCols = Math.max(1, Math.ceil(draft.worldWidth / TILE_GRID_SIZE));
+    const gx = draft.unlimitedSpace
+      ? rawGx
+      : draft.unlimitedWorld
+        ? Math.max(0, rawGx)
+        : Math.max(0, Math.min(maxCols - 1, rawGx));
+    const rawGy = Math.floor(wy / TILE_GRID_SIZE);
+    const gy = draft.unlimitedSpace ? rawGy : Math.min(9, rawGy);
+    const cellKey = wholeColumn ? `erase-col-${gx}` : `erase-${gx}-${gy}`;
+    if (lastPaintedCellRef.current === cellKey) return;
+    lastPaintedCellRef.current = cellKey;
+
+    soundFX.bump();
+    setDraft((prev) => {
+      const base = ensureCustomTerrainLevel(prev);
+      const currentTiles = base.terrainTiles || [];
+      const nextTiles = wholeColumn
+        ? currentTiles.filter((t) => t.gx !== gx)
+        : currentTiles.filter((t) => !(t.gx === gx && t.gy === gy));
+      return {
+        ...base,
+        terrainTiles: nextTiles,
+      };
+    });
+  };
+
   // ==================== AREA COPY & PASTE ====================
   const copySelectedArea = () => {
     if (!areaBox) {
@@ -451,8 +572,10 @@ export function EnvironmentEditor({
 
     const startGx = Math.floor(minX / TILE_GRID_SIZE);
     const endGx = Math.floor(maxX / TILE_GRID_SIZE);
-    const startGy = Math.max(0, Math.floor(minY / TILE_GRID_SIZE));
-    const endGy = Math.min(9, Math.floor(maxY / TILE_GRID_SIZE));
+    const startGy = Math.floor(minY / TILE_GRID_SIZE);
+    const endGy = draft.unlimitedSpace
+      ? Math.floor(maxY / TILE_GRID_SIZE)
+      : Math.min(9, Math.floor(maxY / TILE_GRID_SIZE));
 
     const snapOriginX = startGx * TILE_GRID_SIZE;
     const snapOriginY = startGy * TILE_GRID_SIZE;
@@ -563,16 +686,25 @@ export function EnvironmentEditor({
 
   const pasteAreaAt = (wx: number, wy: number) => {
     if (!areaClipboard) return;
-    const targetGx = Math.max(0, Math.floor(wx / TILE_GRID_SIZE));
-    const targetGy = Math.max(0, Math.min(9, Math.floor(wy / TILE_GRID_SIZE)));
+    const targetGx = draft.unlimitedSpace
+      ? Math.floor(wx / TILE_GRID_SIZE)
+      : Math.max(0, Math.floor(wx / TILE_GRID_SIZE));
+    const targetGy = draft.unlimitedSpace
+      ? Math.floor(wy / TILE_GRID_SIZE)
+      : Math.min(9, Math.floor(wy / TILE_GRID_SIZE));
     const destOriginX = targetGx * TILE_GRID_SIZE;
     const destOriginY = targetGy * TILE_GRID_SIZE;
-    const maxCols = Math.ceil(draft.worldWidth / TILE_GRID_SIZE);
     const stampUid = `${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`;
 
     soundFX.correct();
     setDraft((prev) => {
-      const base = ensureCustomTerrainLevel(prev);
+      const base0 = ensureCustomTerrainLevel(prev);
+      const neededWidth = destOriginX + areaClipboard.widthPx + 120;
+      const base = {
+        ...base0,
+        worldWidth: ensureUnlimitedWidth(base0, neededWidth),
+      };
+      const maxCols = Math.ceil(base.worldWidth / TILE_GRID_SIZE);
       const tileMap = new Map<string, TerrainTile>();
       for (const existing of base.terrainTiles || []) {
         tileMap.set(`${existing.gx},${existing.gy}`, existing);
@@ -580,10 +712,18 @@ export function EnvironmentEditor({
       for (const t of areaClipboard.terrainTiles) {
         const ngx = targetGx + t.gx;
         const ngy = targetGy + t.gy;
-        if (ngx >= 0 && ngx < maxCols && ngy >= 0 && ngy <= 9) {
+        if (base.unlimitedSpace || (ngx >= 0 && (base.unlimitedWorld || ngx < maxCols) && ngy <= 9)) {
           tileMap.set(`${ngx},${ngy}`, { gx: ngx, gy: ngy, tileType: t.tileType });
         }
       }
+      const clampDestX = (raw: number, pad: number) =>
+        base.unlimitedSpace
+          ? raw
+          : base.unlimitedWorld
+            ? Math.max(0, raw)
+            : Math.max(0, Math.min(base.worldWidth - pad, raw));
+      const clampDestY = (raw: number, pad: number) =>
+        base.unlimitedSpace ? raw : Math.min(VIEWPORT_H - pad, raw);
 
       return {
         ...base,
@@ -593,8 +733,8 @@ export function EnvironmentEditor({
           ...areaClipboard.props.map((p, i) => ({
             ...p,
             id: `cp-p-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 32, destOriginX + p.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + p.y)),
+            x: clampDestX(destOriginX + p.x, 32),
+            y: clampDestY(destOriginY + p.y, 24),
           })),
         ],
         blocks: [
@@ -602,8 +742,8 @@ export function EnvironmentEditor({
           ...areaClipboard.blocks.map((b, i) => ({
             ...b,
             id: `cp-b-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 32, destOriginX + b.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + b.y)),
+            x: clampDestX(destOriginX + b.x, 32),
+            y: clampDestY(destOriginY + b.y, 24),
           })),
         ],
         collectibles: [
@@ -611,8 +751,8 @@ export function EnvironmentEditor({
           ...areaClipboard.collectibles.map((c, i) => ({
             ...c,
             id: `cp-c-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 24, destOriginX + c.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + c.y)),
+            x: clampDestX(destOriginX + c.x, 24),
+            y: clampDestY(destOriginY + c.y, 24),
           })),
         ],
         enemies: [
@@ -620,10 +760,13 @@ export function EnvironmentEditor({
           ...areaClipboard.enemies.map((e, i) => ({
             ...e,
             id: `cp-e-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 32, destOriginX + e.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + e.y)),
-            minX: Math.max(0, destOriginX + e.minX),
-            maxX: Math.min(base.worldWidth - 20, destOriginX + e.maxX),
+            x: clampDestX(destOriginX + e.x, 32),
+            y: clampDestY(destOriginY + e.y, 24),
+            minX: base.unlimitedSpace ? destOriginX + e.minX : Math.max(0, destOriginX + e.minX),
+            maxX:
+              base.unlimitedSpace || base.unlimitedWorld
+                ? destOriginX + e.maxX
+                : Math.min(base.worldWidth - 20, destOriginX + e.maxX),
           })),
         ],
         hazards: [
@@ -631,8 +774,8 @@ export function EnvironmentEditor({
           ...areaClipboard.hazards.map((h, i) => ({
             ...h,
             id: `cp-h-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 24, destOriginX + h.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 20, destOriginY + h.y)),
+            x: clampDestX(destOriginX + h.x, 24),
+            y: clampDestY(destOriginY + h.y, 20),
           })),
         ],
         movingPlatforms: [
@@ -640,10 +783,10 @@ export function EnvironmentEditor({
           ...areaClipboard.movingPlatforms.map((m, i) => ({
             ...m,
             id: `cp-m-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 48, destOriginX + m.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + m.y)),
-            endX: Math.max(0, Math.min(base.worldWidth - 48, destOriginX + m.endX)),
-            endY: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + m.endY)),
+            x: clampDestX(destOriginX + m.x, 48),
+            y: clampDestY(destOriginY + m.y, 24),
+            endX: clampDestX(destOriginX + m.endX, 48),
+            endY: clampDestY(destOriginY + m.endY, 24),
           })),
         ],
         puzzles: [
@@ -651,8 +794,8 @@ export function EnvironmentEditor({
           ...areaClipboard.puzzles.map((pz, i) => ({
             ...pz,
             id: `cp-pz-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 32, destOriginX + pz.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + pz.y)),
+            x: clampDestX(destOriginX + pz.x, 32),
+            y: clampDestY(destOriginY + pz.y, 24),
           })),
         ],
         gates: [
@@ -660,8 +803,8 @@ export function EnvironmentEditor({
           ...areaClipboard.gates.map((g, i) => ({
             ...g,
             id: `cp-g-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 32, destOriginX + g.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + g.y)),
+            x: clampDestX(destOriginX + g.x, 32),
+            y: clampDestY(destOriginY + g.y, 24),
           })),
         ],
         portals: [
@@ -669,8 +812,8 @@ export function EnvironmentEditor({
           ...areaClipboard.portals.map((pt, i) => ({
             ...pt,
             id: `cp-pt-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 48, destOriginX + pt.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + pt.y)),
+            x: clampDestX(destOriginX + pt.x, 48),
+            y: clampDestY(destOriginY + pt.y, 24),
           })),
         ],
         animals: [
@@ -678,10 +821,13 @@ export function EnvironmentEditor({
           ...areaClipboard.animals.map((an, i) => ({
             ...an,
             id: `cp-an-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 32, destOriginX + an.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + an.y)),
-            minX: Math.max(0, destOriginX + an.minX),
-            maxX: Math.min(base.worldWidth - 20, destOriginX + an.maxX),
+            x: clampDestX(destOriginX + an.x, 32),
+            y: clampDestY(destOriginY + an.y, 24),
+            minX: base.unlimitedSpace ? destOriginX + an.minX : Math.max(0, destOriginX + an.minX),
+            maxX:
+              base.unlimitedSpace || base.unlimitedWorld
+                ? destOriginX + an.maxX
+                : Math.min(base.worldWidth - 20, destOriginX + an.maxX),
           })),
         ],
         bosses: [
@@ -689,10 +835,13 @@ export function EnvironmentEditor({
           ...areaClipboard.bosses.map((bs, i) => ({
             ...bs,
             id: `cp-bs-${stampUid}-${i}`,
-            x: Math.max(0, Math.min(base.worldWidth - 48, destOriginX + bs.x)),
-            y: Math.max(0, Math.min(VIEWPORT_H - 24, destOriginY + bs.y)),
-            minX: Math.max(0, destOriginX + bs.minX),
-            maxX: Math.min(base.worldWidth - 20, destOriginX + bs.maxX),
+            x: clampDestX(destOriginX + bs.x, 48),
+            y: clampDestY(destOriginY + bs.y, 24),
+            minX: base.unlimitedSpace ? destOriginX + bs.minX : Math.max(0, destOriginX + bs.minX),
+            maxX:
+              base.unlimitedSpace || base.unlimitedWorld
+                ? destOriginX + bs.maxX
+                : Math.min(base.worldWidth - 20, destOriginX + bs.maxX),
           })),
         ],
       };
@@ -734,33 +883,39 @@ export function EnvironmentEditor({
           const previewWeather =
             draft.weatherMode && draft.weatherMode !== 'auto' ? draft.weatherMode : 'surya';
 
-          // 1. Seasonal Detailed Parallax Backdrop
-          drawDetailedBackdrop(ctx, draft, cameraX, t, previewWeather, 'rgba(0,0,0,0)', activeSeason);
+          // 1. Seasonal Detailed Parallax Backdrop (infinite 2D parallax!)
+          drawDetailedBackdrop(ctx, draft, cameraX, t, previewWeather, 'rgba(0,0,0,0)', activeSeason, cameraY);
 
-          // 2. Terrain Grid (rendered in screen space because drawTerrainGrid subtracts cameraX)
+          // 2. Terrain Grid (rendered in screen space because drawTerrainGrid subtracts cameraX & cameraY)
           if (draft.customTerrain) {
-            drawTerrainGrid(ctx, draft, cameraX, t, activeSeason);
+            drawTerrainGrid(ctx, draft, cameraX, t, activeSeason, cameraY);
           }
 
           ctx.save();
-          ctx.translate(-Math.round(cameraX), 0);
+          ctx.translate(-Math.round(cameraX), -Math.round(cameraY));
 
           // Legacy flat ground fallback when customTerrain is off
           if (!draft.customTerrain) {
             const tileSize = TILE_GRID_SIZE;
             const startTile = Math.floor(cameraX / tileSize) * tileSize;
+            const floorBottom = Math.max(VIEWPORT_H, cameraY + VIEWPORT_H + 40);
             for (let gx = startTile; gx < cameraX + VIEWPORT_W + tileSize; gx += tileSize) {
-              if (gx >= draft.worldWidth) continue;
+              if (!draft.unlimitedSpace && (gx < 0 || gx >= draft.worldWidth)) continue;
               drawLivingSprite(ctx, draft.groundTileId, 0, gx, GROUND_Y, {
                 scale: PIXEL_SCALE,
                 seasonId: activeSeason,
                 time: t,
               });
               ctx.fillStyle = draft.floorAccentColor;
-              ctx.fillRect(gx, GROUND_Y + tileSize, tileSize, VIEWPORT_H - (GROUND_Y + tileSize));
+              ctx.fillRect(
+                gx,
+                GROUND_Y + tileSize,
+                tileSize,
+                Math.max(0, floorBottom - (GROUND_Y + tileSize))
+              );
             }
-          } else {
-            // Pit (jurang) warning markers where column has no solid floor on row 8/9
+          } else if ((draft.terrainTiles || []).length > 0) {
+            // Pit (jurang) warning markers only when floor tiles exist elsewhere
             const solidCols = new Set<number>();
             for (const tile of draft.terrainTiles || []) {
               if (tile.tileType !== 'waterfall' && tile.gy >= GROUND_GRID_ROW) {
@@ -771,15 +926,15 @@ export function EnvironmentEditor({
             const endGx = Math.ceil((cameraX + VIEWPORT_W) / TILE_GRID_SIZE);
             const maxCol = Math.ceil(draft.worldWidth / TILE_GRID_SIZE);
             for (let gx = startGx; gx <= endGx; gx++) {
-              if (gx < 0 || gx >= maxCol) continue;
+              if (!draft.unlimitedSpace && (gx < 0 || (!draft.unlimitedWorld && gx >= maxCol))) continue;
               if (!solidCols.has(gx)) {
                 ctx.fillStyle = 'rgba(239, 68, 68, 0.25)';
-                ctx.fillRect(gx * TILE_GRID_SIZE + 4, VIEWPORT_H - 12, TILE_GRID_SIZE - 8, 6);
+                ctx.fillRect(gx * TILE_GRID_SIZE + 4, GROUND_Y + 48, TILE_GRID_SIZE - 8, 6);
               }
             }
           }
 
-          // Optional Editor 48x48 Grid Overlay
+          // Optional Editor 48x48 Grid Overlay (covers any X and Y in 360°!)
           const showFullGrid =
             snapGrid || mode === 'biome_segment' || mode === 'tile_grid' || mode === 'area_copy';
           if (showFullGrid) {
@@ -788,27 +943,32 @@ export function EnvironmentEditor({
                 ? 'rgba(59, 47, 74, 0.16)'
                 : 'rgba(59, 47, 74, 0.06)';
             ctx.lineWidth = 1;
-            const startGrid = Math.floor(cameraX / TILE_GRID_SIZE) * TILE_GRID_SIZE;
-            for (let gx = startGrid; gx < cameraX + VIEWPORT_W + TILE_GRID_SIZE; gx += TILE_GRID_SIZE) {
+            const startGridX = Math.floor(cameraX / TILE_GRID_SIZE) * TILE_GRID_SIZE;
+            const endGridX = cameraX + VIEWPORT_W + TILE_GRID_SIZE;
+            const startGridY = Math.floor(cameraY / TILE_GRID_SIZE) * TILE_GRID_SIZE;
+            const endGridY = cameraY + VIEWPORT_H + TILE_GRID_SIZE;
+            for (let gx = startGridX; gx < endGridX; gx += TILE_GRID_SIZE) {
               ctx.beginPath();
-              ctx.moveTo(gx, 0);
-              ctx.lineTo(gx, VIEWPORT_H);
+              ctx.moveTo(gx, startGridY);
+              ctx.lineTo(gx, endGridY);
               ctx.stroke();
             }
-            for (let gy = TILE_GRID_SIZE; gy < VIEWPORT_H; gy += TILE_GRID_SIZE) {
+            for (let gy = startGridY; gy < endGridY; gy += TILE_GRID_SIZE) {
               ctx.beginPath();
-              ctx.moveTo(cameraX, gy);
-              ctx.lineTo(cameraX + VIEWPORT_W, gy);
+              ctx.moveTo(startGridX, gy);
+              ctx.lineTo(endGridX, gy);
               ctx.stroke();
             }
             // Highlight base Mario ground line (GROUND_Y = 384)
             ctx.strokeStyle = 'rgba(22, 163, 74, 0.38)';
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.moveTo(cameraX, GROUND_Y);
-            ctx.lineTo(cameraX + VIEWPORT_W, GROUND_Y);
+            ctx.moveTo(startGridX, GROUND_Y);
+            ctx.lineTo(endGridX, GROUND_Y);
             ctx.stroke();
           }
+
+          const selectedKeySet = new Set(selectedItems.map(selectionKey));
 
           // Water Zones
           (draft.waterZones || []).forEach((wz, idx) => {
@@ -816,15 +976,15 @@ export function EnvironmentEditor({
             ctx.fillRect(wz.x, GROUND_Y - 6, wz.width, 26);
             ctx.fillStyle = '#0284C7';
             ctx.fillRect(wz.x, GROUND_Y + 8, wz.width, 16);
-            if (selection?.kind === 'water' && selection.index === idx) {
+            if (selectedKeySet.has(`water:${idx}`)) {
               ctx.strokeStyle = '#FDE047';
               ctx.lineWidth = 3;
               ctx.strokeRect(wz.x - 2, GROUND_Y - 8, wz.width + 4, 34);
             }
           });
 
-          // World End Boundary Line
-          ctx.strokeStyle = '#FF6B8B';
+          // World End Boundary Line (auto-extends in Unlimited mode)
+          ctx.strokeStyle = draft.unlimitedWorld ? '#0F766E' : '#FF6B8B';
           ctx.lineWidth = 3;
           ctx.setLineDash([6, 4]);
           ctx.beginPath();
@@ -832,312 +992,237 @@ export function EnvironmentEditor({
           ctx.lineTo(draft.worldWidth, VIEWPORT_H);
           ctx.stroke();
           ctx.setLineDash([]);
-
-          // Background Props (seasonal + gentle living sway)
-          for (const prop of draft.props) {
-            if (prop.layer !== 'bg') continue;
-            const sc = getEffectiveScale(prop);
-            drawLivingSprite(ctx, prop.spriteId, Math.floor(t * 2), prop.x, prop.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (selection?.kind === 'prop' && selection.id === prop.id) {
-              const dims = getItemDims(prop.spriteId, sc);
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(prop.x - 2, prop.y - 2, dims.w + 4, dims.h + 4);
-            }
+          if (draft.unlimitedWorld) {
+            ctx.fillStyle = '#0F766E';
+            ctx.fillRect(draft.worldWidth - 138, 8, 134, 18);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 9px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('∞ MELUAS OTOMATIS', draft.worldWidth - 71, 20);
           }
 
-          // Midground Props
-          for (const prop of draft.props) {
-            if (prop.layer !== 'mid') continue;
-            const sc = getEffectiveScale(prop);
-            drawLivingSprite(ctx, prop.spriteId, Math.floor(t * 2), prop.x, prop.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            const dims = getItemDims(prop.spriteId, sc);
-            if (prop.isMissionTrigger) {
-              ctx.fillStyle = '#FF6B8B';
-              ctx.fillRect(prop.x + dims.w / 2 - 12, prop.y - 22, 24, 18);
-              ctx.strokeStyle = '#3B2F4A';
+          const orderedEntities = getOrderedEntities(draft);
+          const propsById = indexById<LevelConfig['props'][number]>(draft.props);
+          const mpById = indexById<NonNullable<LevelConfig['movingPlatforms']>[number]>(
+            draft.movingPlatforms || []
+          );
+          const pzById = indexById<NonNullable<LevelConfig['puzzles']>[number]>(draft.puzzles || []);
+          const gtById = indexById<NonNullable<LevelConfig['gates']>[number]>(draft.gates || []);
+          const ptById = indexById<NonNullable<LevelConfig['portals']>[number]>(draft.portals || []);
+          const anById = indexById<NonNullable<LevelConfig['animals']>[number]>(draft.animals || []);
+          const enById = indexById<LevelConfig['enemies'][number]>(draft.enemies);
+          const bsById = indexById<NonNullable<LevelConfig['bosses']>[number]>(draft.bosses || []);
+
+          const renderOrderedEntity = (ent: OrderedEntityInfo) => {
+            const isSel = selectedKeySet.has(selectionKey(ent.sel));
+            if (ent.kind === 'movingPlatform') {
+              const mp = mpById[ent.id];
+              if (!mp) return;
+              ctx.strokeStyle = 'rgba(14, 165, 233, 0.7)';
               ctx.lineWidth = 2;
-              ctx.strokeRect(prop.x + dims.w / 2 - 12, prop.y - 22, 24, 18);
-              ctx.fillStyle = '#FDE047';
-              ctx.font = 'bold 12px Silkscreen, monospace';
-              ctx.textAlign = 'center';
-              ctx.fillText('★', prop.x + dims.w / 2, prop.y - 9);
-            }
-            if (prop.isClimbableVine) {
-              ctx.fillStyle = '#16A34A';
-              ctx.fillRect(prop.x, prop.y - 14, 48, 13);
+              ctx.setLineDash([5, 4]);
+              ctx.beginPath();
+              ctx.moveTo(mp.x + ent.w / 2, mp.y + ent.h / 2);
+              ctx.lineTo(mp.endX + ent.w / 2, mp.endY + ent.h / 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              drawLegacySpr(ctx, mp.spriteId, 0, mp.endX, mp.endY, 0.3, ent.scale);
+              drawLivingSprite(ctx, mp.spriteId, Math.floor(t * 2), mp.x, mp.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+            } else if (ent.kind === 'puzzle') {
+              const pz = pzById[ent.id];
+              if (!pz) return;
+              if (pz.unlocksGateId) {
+                const targetGate = gtById[pz.unlocksGateId];
+                if (targetGate) {
+                  const gd = getItemDims(targetGate.spriteId, getEffectiveScale(targetGate));
+                  ctx.strokeStyle = 'rgba(22, 163, 74, 0.7)';
+                  ctx.lineWidth = 2;
+                  ctx.setLineDash([4, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(pz.x + ent.w / 2, pz.y + ent.h / 2);
+                  ctx.lineTo(targetGate.x + gd.w / 2, targetGate.y + gd.h / 2);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                }
+              }
+              drawLivingSprite(ctx, pz.spriteId, 0, pz.x, pz.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+            } else if (ent.kind === 'portal') {
+              const pt = ptById[ent.id];
+              if (!pt) return;
+              drawLivingSprite(ctx, pt.spriteId, Math.floor(t * 5), pt.x, pt.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              ctx.fillStyle = '#7E22CE';
+              ctx.fillRect(pt.x, pt.y - 16, Math.max(54, ent.w), 14);
               ctx.fillStyle = '#FFFFFF';
               ctx.font = 'bold 8px monospace';
               ctx.textAlign = 'center';
-              ctx.fillText('PANJAT', prop.x + 24, prop.y - 5);
-            }
-            if (selection?.kind === 'prop' && selection.id === prop.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(prop.x - 2, prop.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Moving Platforms + Travel Path Line
-          for (const mp of draft.movingPlatforms || []) {
-            const sc = getEffectiveScale(mp);
-            const dims = getItemDims(mp.spriteId, sc);
-            ctx.strokeStyle = 'rgba(14, 165, 233, 0.7)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 4]);
-            ctx.beginPath();
-            ctx.moveTo(mp.x + dims.w / 2, mp.y + dims.h / 2);
-            ctx.lineTo(mp.endX + dims.w / 2, mp.endY + dims.h / 2);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            drawLegacySpr(ctx, mp.spriteId, 0, mp.endX, mp.endY, 0.3, sc);
-            drawLivingSprite(ctx, mp.spriteId, Math.floor(t * 2), mp.x, mp.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (selection?.kind === 'movingPlatform' && selection.id === mp.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(mp.x - 2, mp.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Hazards / Ranjau
-          for (const hz of draft.hazards || []) {
-            const sc = getEffectiveScale(hz);
-            const dims = getItemDims(hz.spriteId, sc);
-            drawLivingSprite(ctx, hz.spriteId, Math.floor(t * 4), hz.x, hz.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (selection?.kind === 'hazard' && selection.id === hz.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(hz.x - 2, hz.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Monster Portals
-          for (const pt of draft.portals || []) {
-            const sc = getEffectiveScale(pt);
-            const dims = getItemDims(pt.spriteId, sc);
-            drawLivingSprite(ctx, pt.spriteId, Math.floor(t * 5), pt.x, pt.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            ctx.fillStyle = '#7E22CE';
-            ctx.fillRect(pt.x, pt.y - 16, Math.max(54, dims.w), 14);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.font = 'bold 8px monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText(`PORTAL ${pt.intervalSec}s`, pt.x + Math.max(54, dims.w) / 2, pt.y - 6);
-            if (selection?.kind === 'portal' && selection.id === pt.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(pt.x - 2, pt.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Gates
-          for (const gt of draft.gates || []) {
-            const sc = getEffectiveScale(gt);
-            const dims = getItemDims(gt.spriteId, sc);
-            drawLivingSprite(ctx, gt.spriteId, Math.floor(t * 2), gt.x, gt.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (selection?.kind === 'gate' && selection.id === gt.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(gt.x - 2, gt.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Puzzles & Switches
-          for (const pz of draft.puzzles || []) {
-            const sc = getEffectiveScale(pz);
-            const dims = getItemDims(pz.spriteId, sc);
-            if (pz.unlocksGateId) {
-              const targetGate = (draft.gates || []).find((g) => g.id === pz.unlocksGateId);
-              if (targetGate) {
-                const gd = getItemDims(targetGate.spriteId, getEffectiveScale(targetGate));
-                ctx.strokeStyle = 'rgba(22, 163, 74, 0.7)';
-                ctx.lineWidth = 2;
-                ctx.setLineDash([4, 4]);
-                ctx.beginPath();
-                ctx.moveTo(pz.x + dims.w / 2, pz.y + dims.h / 2);
-                ctx.lineTo(targetGate.x + gd.w / 2, targetGate.y + gd.h / 2);
-                ctx.stroke();
-                ctx.setLineDash([]);
-              }
-            }
-            drawLivingSprite(ctx, pz.spriteId, 0, pz.x, pz.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (selection?.kind === 'puzzle' && selection.id === pz.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(pz.x - 2, pz.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Blocks
-          for (const b of draft.blocks) {
-            const sc = getEffectiveScale(b);
-            const sz = 16 * sc;
-            drawLivingSprite(ctx, b.spriteId, Math.floor(t * 2), b.x, b.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (selection?.kind === 'block' && selection.id === b.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(b.x - 2, b.y - 2, sz + 4, sz + 4);
-            }
-          }
-
-          // Collectibles
-          for (const c of draft.collectibles) {
-            const sc = getEffectiveScale(c);
-            drawLivingSprite(ctx, c.spriteId, Math.floor(t * 3), c.x, c.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-              bobY: Math.sin(t * 3.5 + c.x * 0.04) * 3,
-            });
-            if (selection?.kind === 'collectible' && selection.id === c.id) {
-              const dims = getItemDims(c.spriteId, sc);
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(c.x - 2, c.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Animals (Tameable & Nuisance)
-          for (const an of draft.animals || []) {
-            const sc = getEffectiveScale(an);
-            const dims = getItemDims(an.spriteId, sc);
-            ctx.strokeStyle =
-              an.behavior === 'tameable'
-                ? 'rgba(22, 163, 74, 0.5)'
-                : 'rgba(234, 88, 12, 0.55)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath();
-            ctx.moveTo(an.minX, an.y + dims.h / 2);
-            ctx.lineTo(an.maxX + dims.w, an.y + dims.h / 2);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            drawLivingSprite(ctx, an.spriteId, Math.floor(t * 3), an.x, an.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-              bobY: Math.sin(t * 4 + an.x * 0.05) * 1.5,
-            });
-            ctx.fillStyle = an.behavior === 'tameable' ? '#16A34A' : '#EA580C';
-            ctx.fillRect(an.x, an.y - 14, Math.max(46, dims.w), 12);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.font = 'bold 8px monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText(
-              an.behavior === 'tameable' ? 'JINAK' : 'JAHIL',
-              an.x + Math.max(46, dims.w) / 2,
-              an.y - 5
-            );
-
-            if (selection?.kind === 'animal' && selection.id === an.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(an.x - 2, an.y - 2, dims.w + 4, dims.h + 4);
-            }
-          }
-
-          // Enemies & Patrol Range Lines
-          for (const e of draft.enemies) {
-            const sc = getEffectiveScale(e);
-            const dims = getItemDims(e.spriteId, sc);
-            if (!e.freeRoam) {
-              ctx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+              ctx.fillText(`PORTAL ${pt.intervalSec}s`, pt.x + Math.max(54, ent.w) / 2, pt.y - 6);
+            } else if (ent.kind === 'animal') {
+              const an = anById[ent.id];
+              if (!an) return;
+              ctx.strokeStyle =
+                an.behavior === 'tameable' ? 'rgba(22, 163, 74, 0.5)' : 'rgba(234, 88, 12, 0.55)';
               ctx.lineWidth = 2;
               ctx.setLineDash([4, 3]);
               ctx.beginPath();
-              ctx.moveTo(e.minX, e.y + dims.h / 2);
-              ctx.lineTo(e.maxX + dims.w, e.y + dims.h / 2);
+              ctx.moveTo(an.minX, an.y + ent.h / 2);
+              ctx.lineTo(an.maxX + ent.w, an.y + ent.h / 2);
               ctx.stroke();
               ctx.setLineDash([]);
-            }
-
-            drawLivingSprite(ctx, e.spriteId, Math.floor(t * 3), e.x, e.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            if (e.freeRoam) {
-              ctx.fillStyle = '#7E22CE';
-              ctx.fillRect(e.x, e.y - 13, Math.max(42, dims.w), 11);
+              drawLivingSprite(ctx, an.spriteId, Math.floor(t * 3), an.x, an.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+                bobY: Math.sin(t * 4 + an.x * 0.05) * 1.5,
+              });
+              ctx.fillStyle = an.behavior === 'tameable' ? '#16A34A' : '#EA580C';
+              ctx.fillRect(an.x, an.y - 14, Math.max(46, ent.w), 12);
               ctx.fillStyle = '#FFFFFF';
-              ctx.font = 'bold 7px monospace';
+              ctx.font = 'bold 8px monospace';
               ctx.textAlign = 'center';
-              ctx.fillText('ROAM', e.x + Math.max(42, dims.w) / 2, e.y - 5);
+              ctx.fillText(
+                an.behavior === 'tameable' ? 'JINAK' : 'JAHIL',
+                an.x + Math.max(46, ent.w) / 2,
+                an.y - 5
+              );
+            } else if (ent.kind === 'enemy') {
+              const en = enById[ent.id];
+              if (!en) return;
+              if (!en.freeRoam) {
+                ctx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(en.minX, en.y + ent.h / 2);
+                ctx.lineTo(en.maxX + ent.w, en.y + ent.h / 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+              }
+              drawLivingSprite(ctx, en.spriteId, Math.floor(t * 3), en.x, en.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              if (en.freeRoam) {
+                ctx.fillStyle = '#7E22CE';
+                ctx.fillRect(en.x, en.y - 13, Math.max(42, ent.w), 11);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = 'bold 7px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('ROAM', en.x + Math.max(42, ent.w) / 2, en.y - 5);
+              }
+            } else if (ent.kind === 'boss') {
+              const bs = bsById[ent.id];
+              if (!bs) return;
+              ctx.strokeStyle = 'rgba(225, 29, 72, 0.65)';
+              ctx.lineWidth = 2;
+              ctx.setLineDash([5, 3]);
+              ctx.beginPath();
+              ctx.moveTo(bs.minX, bs.y + ent.h / 2);
+              ctx.lineTo(bs.maxX + ent.w, bs.y + ent.h / 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              drawLivingSprite(ctx, bs.spriteId, Math.floor(t * 3), bs.x, bs.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              ctx.fillStyle = '#3B2F4A';
+              ctx.fillRect(bs.x, bs.y - 16, Math.max(68, ent.w), 14);
+              ctx.fillStyle = '#FFE4EC';
+              ctx.font = 'bold 9px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(`BOSS ${bs.maxHp}HP`, bs.x + Math.max(68, ent.w) / 2, bs.y - 6);
+            } else if (ent.kind === 'prop') {
+              const prop = propsById[ent.id];
+              if (!prop) return;
+              drawLivingSprite(ctx, prop.spriteId, Math.floor(t * 2), prop.x, prop.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              if (prop.isMissionTrigger) {
+                ctx.fillStyle = '#FF6B8B';
+                ctx.fillRect(prop.x + ent.w / 2 - 12, prop.y - 22, 24, 18);
+                ctx.strokeStyle = '#3B2F4A';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(prop.x + ent.w / 2 - 12, prop.y - 22, 24, 18);
+                ctx.fillStyle = '#FDE047';
+                ctx.font = 'bold 12px Silkscreen, monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('★', prop.x + ent.w / 2, prop.y - 9);
+              }
+              if (prop.isClimbableVine) {
+                ctx.fillStyle = '#16A34A';
+                ctx.fillRect(prop.x, prop.y - 14, 48, 13);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = 'bold 8px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('PANJAT', prop.x + 24, prop.y - 5);
+              }
+            } else if (ent.kind === 'collectible') {
+              drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 3), ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+                bobY: Math.sin(t * 3.5 + ent.x * 0.04) * 3,
+              });
+            } else if (ent.kind === 'hazard') {
+              drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 4), ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+            } else {
+              drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 3), ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
             }
-            if (selection?.kind === 'enemy' && selection.id === e.id) {
+
+            if (isSel) {
               ctx.strokeStyle = '#FDE047';
               ctx.lineWidth = 3;
-              ctx.strokeRect(e.x - 2, e.y - 2, dims.w + 4, dims.h + 4);
+              ctx.strokeRect(ent.x - 2, ent.y - 2, ent.w + 4, ent.h + 4);
+              if (ent.layer !== 'mid') {
+                ctx.fillStyle = ent.layer === 'bg' ? '#0F766E' : '#DB2777';
+                ctx.fillRect(ent.x - 2, ent.y + ent.h - 10, 22, 12);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = 'bold 8px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(ent.layer.toUpperCase(), ent.x + 9, ent.y + ent.h - 1);
+              }
             }
+          };
+
+          // Layer Pass 1: Background ('bg')
+          for (const ent of orderedEntities) {
+            if (ent.layer === 'bg') renderOrderedEntity(ent);
           }
 
-          // Boss Characters & Patrol Lines
-          for (const bs of draft.bosses || []) {
-            const sc = getEffectiveScale(bs);
-            const dims = getItemDims(bs.spriteId, sc);
-            ctx.strokeStyle = 'rgba(225, 29, 72, 0.65)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 3]);
-            ctx.beginPath();
-            ctx.moveTo(bs.minX, bs.y + dims.h / 2);
-            ctx.lineTo(bs.maxX + dims.w, bs.y + dims.h / 2);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            drawLivingSprite(ctx, bs.spriteId, Math.floor(t * 3), bs.x, bs.y, {
-              scale: sc,
-              seasonId: activeSeason,
-              time: t,
-            });
-            ctx.fillStyle = '#3B2F4A';
-            ctx.fillRect(bs.x, bs.y - 16, Math.max(68, dims.w), 14);
-            ctx.fillStyle = '#FFE4EC';
-            ctx.font = 'bold 9px monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText(`BOSS ${bs.maxHp}HP`, bs.x + Math.max(68, dims.w) / 2, bs.y - 6);
-
-            if (selection?.kind === 'boss' && selection.id === bs.id) {
-              ctx.strokeStyle = '#FDE047';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(bs.x - 2, bs.y - 2, dims.w + 4, dims.h + 4);
-            }
+          // Layer Pass 2: Midground ('mid')
+          for (const ent of orderedEntities) {
+            if (ent.layer === 'mid') renderOrderedEntity(ent);
           }
 
-          // Spawn Kira Marker
+          // Spawn Kira Marker (respects custom spawnY when moved vertically!)
           const kiraDims = getItemDims('char_kira', PIXEL_SCALE);
-          const spawnTopY = findSafeSurfaceY(draft, draft.spawnX, kiraDims.h);
+          const spawnTopY =
+            typeof draft.spawnY === 'number'
+              ? draft.spawnY
+              : findSafeSurfaceY(draft, draft.spawnX, kiraDims.h);
           drawLegacySpr(ctx, 'char_kira', 0, draft.spawnX - 10, spawnTopY, 0.9, PIXEL_SCALE);
           ctx.fillStyle = '#38BDF8';
           ctx.fillRect(draft.spawnX - 6, spawnTopY - 22, 52, 16);
@@ -1148,7 +1233,7 @@ export function EnvironmentEditor({
           ctx.font = 'bold 9px Silkscreen, monospace';
           ctx.textAlign = 'center';
           ctx.fillText('AWAL', draft.spawnX + 20, spawnTopY - 10);
-          if (selection?.kind === 'spawn') {
+          if (selectedKeySet.has('spawn')) {
             ctx.strokeStyle = '#FDE047';
             ctx.lineWidth = 3;
             ctx.strokeRect(draft.spawnX - 12, spawnTopY - 6, 62, kiraDims.h + 8);
@@ -1159,10 +1244,40 @@ export function EnvironmentEditor({
             const flagDims = getItemDims('item_bendera_finish', PIXEL_SCALE);
             const flagY = findSafeSurfaceY(draft, draft.goalX, flagDims.h);
             drawLegacySpr(ctx, 'item_bendera_finish', Math.floor(t * 3), draft.goalX, flagY, 1, PIXEL_SCALE);
-            if (selection?.kind === 'goal') {
+            if (selectedKeySet.has('goal')) {
               ctx.strokeStyle = '#FDE047';
               ctx.lineWidth = 3;
               ctx.strokeRect(draft.goalX - 2, flagY - 2, 52, flagDims.h + 4);
+            }
+          }
+
+          // Layer Pass 3: Foreground ('fg' — rendered visibly in front of Kira & mid objects)
+          for (const ent of orderedEntities) {
+            if (ent.layer === 'fg') renderOrderedEntity(ent);
+          }
+
+          // Group / Multi-Select Purple Bounding Box
+          if (selectedItems.length > 1) {
+            const grpBounds = getSelectionBounds(draft, selectedItems);
+            if (grpBounds) {
+              ctx.save();
+              ctx.strokeStyle = '#9333EA';
+              ctx.lineWidth = 2.5;
+              ctx.setLineDash([6, 4]);
+              ctx.strokeRect(
+                grpBounds.minX - 6,
+                grpBounds.minY - 6,
+                grpBounds.maxX - grpBounds.minX + 12,
+                grpBounds.maxY - grpBounds.minY + 12
+              );
+              ctx.setLineDash([]);
+              ctx.fillStyle = '#7E22CE';
+              ctx.fillRect(grpBounds.minX - 6, grpBounds.minY - 22, 92, 15);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 9px monospace';
+              ctx.textAlign = 'left';
+              ctx.fillText(`${selectedItems.length} TERPILIH`, grpBounds.minX - 1, grpBounds.minY - 11);
+              ctx.restore();
             }
           }
 
@@ -1204,8 +1319,12 @@ export function EnvironmentEditor({
               );
               ctx.restore();
             } else if (mode === 'tile_grid') {
-              const gx = Math.max(0, Math.floor(hxRaw / TILE_GRID_SIZE));
-              const gy = Math.max(0, Math.min(9, Math.floor(hyRaw / TILE_GRID_SIZE)));
+              const gx = draft.unlimitedSpace
+                ? Math.floor(hxRaw / TILE_GRID_SIZE)
+                : Math.max(0, Math.floor(hxRaw / TILE_GRID_SIZE));
+              const gy = draft.unlimitedSpace
+                ? Math.floor(hyRaw / TILE_GRID_SIZE)
+                : Math.min(9, Math.floor(hyRaw / TILE_GRID_SIZE));
               ctx.save();
               ctx.fillStyle = tileEraseSubmode ? 'rgba(239, 68, 68, 0.35)' : 'rgba(134, 239, 172, 0.35)';
               ctx.fillRect(gx * TILE_GRID_SIZE, gy * TILE_GRID_SIZE, TILE_GRID_SIZE, TILE_GRID_SIZE);
@@ -1219,8 +1338,12 @@ export function EnvironmentEditor({
               );
               ctx.restore();
             } else if (mode === 'area_copy' && pasteMode && areaClipboard) {
-              const targetGx = Math.max(0, Math.floor(hxRaw / TILE_GRID_SIZE));
-              const targetGy = Math.max(0, Math.min(9, Math.floor(hyRaw / TILE_GRID_SIZE)));
+              const targetGx = draft.unlimitedSpace
+                ? Math.floor(hxRaw / TILE_GRID_SIZE)
+                : Math.max(0, Math.floor(hxRaw / TILE_GRID_SIZE));
+              const targetGy = draft.unlimitedSpace
+                ? Math.floor(hyRaw / TILE_GRID_SIZE)
+                : Math.min(9, Math.floor(hyRaw / TILE_GRID_SIZE));
               ctx.save();
               ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
               ctx.fillRect(
@@ -1240,26 +1363,65 @@ export function EnvironmentEditor({
               );
               ctx.setLineDash([]);
               ctx.restore();
+            } else if (mode === 'erase') {
+              const gx = draft.unlimitedSpace
+                ? Math.floor(hxRaw / TILE_GRID_SIZE)
+                : Math.max(0, Math.floor(hxRaw / TILE_GRID_SIZE));
+              const gy = draft.unlimitedSpace
+                ? Math.floor(hyRaw / TILE_GRID_SIZE)
+                : Math.min(9, Math.floor(hyRaw / TILE_GRID_SIZE));
+              const hasTileHere = draft.customTerrain
+                ? (draft.terrainTiles || []).some((tile) => tile.gx === gx && tile.gy === gy)
+                : gy >= GROUND_GRID_ROW;
+              if (hasTileHere) {
+                ctx.save();
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+                ctx.fillRect(gx * TILE_GRID_SIZE, gy * TILE_GRID_SIZE, TILE_GRID_SIZE, TILE_GRID_SIZE);
+                ctx.strokeStyle = '#EF4444';
+                ctx.lineWidth = 2.5;
+                ctx.strokeRect(
+                  gx * TILE_GRID_SIZE + 1,
+                  gy * TILE_GRID_SIZE + 1,
+                  TILE_GRID_SIZE - 2,
+                  TILE_GRID_SIZE - 2
+                );
+                ctx.restore();
+              }
             }
           }
 
+          // Active Select-Mode Multi-Selection Marquee Box
+          if (mode === 'select' && selectMarqueeBox) {
+            const bx = Math.min(selectMarqueeBox.x1, selectMarqueeBox.x2);
+            const by = Math.min(selectMarqueeBox.y1, selectMarqueeBox.y2);
+            const bw = Math.max(4, Math.abs(selectMarqueeBox.x2 - selectMarqueeBox.x1));
+            const bh = Math.max(4, Math.abs(selectMarqueeBox.y2 - selectMarqueeBox.y1));
+            ctx.save();
+            ctx.fillStyle = 'rgba(147, 51, 234, 0.14)';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = '#7E22CE';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 4]);
+            ctx.strokeRect(bx, by, bw, bh);
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+
           // Active Area Copy Marquee Selection Box
-          if (areaBox && (mode === 'area_copy' || !pasteMode)) {
+          if (areaBox && mode === 'area_copy' && !pasteMode) {
             const bx = Math.min(areaBox.x1, areaBox.x2);
             const by = Math.min(areaBox.y1, areaBox.y2);
             const bw = Math.max(8, Math.abs(areaBox.x2 - areaBox.x1));
             const bh = Math.max(8, Math.abs(areaBox.y2 - areaBox.y1));
-            if (mode === 'area_copy' && !pasteMode) {
-              ctx.save();
-              ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
-              ctx.fillRect(bx, by, bw, bh);
-              ctx.strokeStyle = '#0284C7';
-              ctx.lineWidth = 2.5;
-              ctx.setLineDash([5, 4]);
-              ctx.strokeRect(bx, by, bw, bh);
-              ctx.setLineDash([]);
-              ctx.restore();
-            }
+            ctx.save();
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = '#0284C7';
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([5, 4]);
+            ctx.strokeRect(bx, by, bw, bh);
+            ctx.setLineDash([]);
+            ctx.restore();
           }
 
           ctx.restore();
@@ -1277,10 +1439,12 @@ export function EnvironmentEditor({
     areaClipboard,
     brushScale,
     cameraX,
+    cameraY,
     draft,
     mode,
     pasteMode,
-    selection,
+    selectMarqueeBox,
+    selectedItems,
     snapGrid,
     tileEraseSubmode,
   ]);
@@ -1289,10 +1453,19 @@ export function EnvironmentEditor({
     const rect = e.currentTarget.getBoundingClientRect();
     const vx = ((e.clientX - rect.left) / rect.width) * VIEWPORT_W;
     const vy = ((e.clientY - rect.top) / rect.height) * VIEWPORT_H;
-    return { wx: vx + cameraX, wy: vy };
+    return { wx: vx + cameraX, wy: vy + cameraY };
   };
 
   const hitTestWorld = (wx: number, wy: number): { sel: SelectionRef; objX: number; objY: number } | null => {
+    const ordered = getOrderedEntities(draft);
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const ent = ordered[i];
+      if (ent.layer !== 'fg') continue;
+      if (wx >= ent.x && wx <= ent.x + ent.w && wy >= ent.y && wy <= ent.y + ent.h) {
+        return { sel: ent.sel, objX: ent.x, objY: ent.y };
+      }
+    }
+
     if (draft.gameMode !== 'survival') {
       const flagDims = getItemDims('item_bendera_finish', PIXEL_SCALE);
       const flagY = findSafeSurfaceY(draft, draft.goalX, flagDims.h);
@@ -1301,90 +1474,22 @@ export function EnvironmentEditor({
       }
     }
     const kiraDims = getItemDims('char_kira', PIXEL_SCALE);
-    const spawnTopY = findSafeSurfaceY(draft, draft.spawnX, kiraDims.h);
+    const spawnTopY =
+      typeof draft.spawnY === 'number'
+        ? draft.spawnY
+        : findSafeSurfaceY(draft, draft.spawnX, kiraDims.h);
     if (wx >= draft.spawnX - 12 && wx <= draft.spawnX + 52 && wy >= spawnTopY - 22 && wy <= spawnTopY + kiraDims.h + 4) {
       return { sel: { kind: 'spawn' }, objX: draft.spawnX, objY: spawnTopY };
     }
-    for (let i = (draft.bosses || []).length - 1; i >= 0; i--) {
-      const bs = (draft.bosses || [])[i];
-      const d = getItemDims(bs.spriteId, getEffectiveScale(bs));
-      if (wx >= bs.x && wx <= bs.x + d.w && wy >= bs.y && wy <= bs.y + d.h) {
-        return { sel: { kind: 'boss', id: bs.id }, objX: bs.x, objY: bs.y };
+
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const ent = ordered[i];
+      if (ent.layer === 'fg') continue;
+      if (wx >= ent.x && wx <= ent.x + ent.w && wy >= ent.y && wy <= ent.y + ent.h) {
+        return { sel: ent.sel, objX: ent.x, objY: ent.y };
       }
     }
-    for (let i = (draft.portals || []).length - 1; i >= 0; i--) {
-      const pt = (draft.portals || [])[i];
-      const d = getItemDims(pt.spriteId, getEffectiveScale(pt));
-      if (wx >= pt.x && wx <= pt.x + d.w && wy >= pt.y && wy <= pt.y + d.h) {
-        return { sel: { kind: 'portal', id: pt.id }, objX: pt.x, objY: pt.y };
-      }
-    }
-    for (let i = (draft.animals || []).length - 1; i >= 0; i--) {
-      const an = (draft.animals || [])[i];
-      const d = getItemDims(an.spriteId, getEffectiveScale(an));
-      if (wx >= an.x && wx <= an.x + d.w && wy >= an.y && wy <= an.y + d.h) {
-        return { sel: { kind: 'animal', id: an.id }, objX: an.x, objY: an.y };
-      }
-    }
-    for (let i = (draft.puzzles || []).length - 1; i >= 0; i--) {
-      const pz = (draft.puzzles || [])[i];
-      const d = getItemDims(pz.spriteId, getEffectiveScale(pz));
-      if (wx >= pz.x && wx <= pz.x + d.w && wy >= pz.y && wy <= pz.y + d.h) {
-        return { sel: { kind: 'puzzle', id: pz.id }, objX: pz.x, objY: pz.y };
-      }
-    }
-    for (let i = (draft.gates || []).length - 1; i >= 0; i--) {
-      const gt = (draft.gates || [])[i];
-      const d = getItemDims(gt.spriteId, getEffectiveScale(gt));
-      if (wx >= gt.x && wx <= gt.x + d.w && wy >= gt.y && wy <= gt.y + d.h) {
-        return { sel: { kind: 'gate', id: gt.id }, objX: gt.x, objY: gt.y };
-      }
-    }
-    for (let i = (draft.movingPlatforms || []).length - 1; i >= 0; i--) {
-      const mp = (draft.movingPlatforms || [])[i];
-      const d = getItemDims(mp.spriteId, getEffectiveScale(mp));
-      if (wx >= mp.x && wx <= mp.x + d.w && wy >= mp.y && wy <= mp.y + d.h) {
-        return { sel: { kind: 'movingPlatform', id: mp.id }, objX: mp.x, objY: mp.y };
-      }
-    }
-    for (let i = (draft.hazards || []).length - 1; i >= 0; i--) {
-      const hz = (draft.hazards || [])[i];
-      const d = getItemDims(hz.spriteId, getEffectiveScale(hz));
-      if (wx >= hz.x && wx <= hz.x + d.w && wy >= hz.y && wy <= hz.y + d.h) {
-        return { sel: { kind: 'hazard', id: hz.id }, objX: hz.x, objY: hz.y };
-      }
-    }
-    for (let i = draft.enemies.length - 1; i >= 0; i--) {
-      const en = draft.enemies[i];
-      const d = getItemDims(en.spriteId, getEffectiveScale(en));
-      if (wx >= en.x && wx <= en.x + d.w && wy >= en.y && wy <= en.y + d.h) {
-        return { sel: { kind: 'enemy', id: en.id }, objX: en.x, objY: en.y };
-      }
-    }
-    for (let i = draft.collectibles.length - 1; i >= 0; i--) {
-      const c = draft.collectibles[i];
-      const d = getItemDims(c.spriteId, getEffectiveScale(c));
-      if (wx >= c.x && wx <= c.x + d.w && wy >= c.y && wy <= c.y + d.h) {
-        return { sel: { kind: 'collectible', id: c.id }, objX: c.x, objY: c.y };
-      }
-    }
-    for (let i = draft.blocks.length - 1; i >= 0; i--) {
-      const b = draft.blocks[i];
-      const sz = 16 * getEffectiveScale(b);
-      if (wx >= b.x && wx <= b.x + sz && wy >= b.y && wy <= b.y + sz) {
-        return { sel: { kind: 'block', id: b.id }, objX: b.x, objY: b.y };
-      }
-    }
-    for (const layerPass of ['mid', 'bg'] as const) {
-      for (let i = draft.props.length - 1; i >= 0; i--) {
-        const pr = draft.props[i];
-        if (pr.layer !== layerPass) continue;
-        const d = getItemDims(pr.spriteId, getEffectiveScale(pr));
-        if (wx >= pr.x && wx <= pr.x + d.w && wy >= pr.y && wy <= pr.y + d.h) {
-          return { sel: { kind: 'prop', id: pr.id }, objX: pr.x, objY: pr.y };
-        }
-      }
-    }
+
     const waters = draft.waterZones || [];
     for (let i = waters.length - 1; i >= 0; i--) {
       const wz = waters[i];
@@ -1395,49 +1500,22 @@ export function EnvironmentEditor({
     return null;
   };
 
-  const deleteSelection = (sel: SelectionRef) => {
-    if (sel.kind === 'spawn' || sel.kind === 'goal') {
+  const deleteSelection = (explicitSel?: SelectionRef) => {
+    const targets = explicitSel ? [explicitSel] : selectedItems;
+    if (targets.length === 0) return;
+    const deletable = targets.filter((s) => s.kind !== 'spawn' && s.kind !== 'goal');
+    if (deletable.length === 0) {
       setStatusToast('Titik Awal & Bendera Finish tidak bisa dihapus, hanya bisa digeser!');
       return;
     }
     soundFX.bump();
-    setDraft((prev) => {
-      if (sel.kind === 'prop') return { ...prev, props: prev.props.filter((p) => p.id !== sel.id) };
-      if (sel.kind === 'block') return { ...prev, blocks: prev.blocks.filter((b) => b.id !== sel.id) };
-      if (sel.kind === 'collectible') {
-        return { ...prev, collectibles: prev.collectibles.filter((c) => c.id !== sel.id) };
-      }
-      if (sel.kind === 'enemy') return { ...prev, enemies: prev.enemies.filter((e) => e.id !== sel.id) };
-      if (sel.kind === 'hazard') {
-        return { ...prev, hazards: (prev.hazards || []).filter((h) => h.id !== sel.id) };
-      }
-      if (sel.kind === 'movingPlatform') {
-        return {
-          ...prev,
-          movingPlatforms: (prev.movingPlatforms || []).filter((m) => m.id !== sel.id),
-        };
-      }
-      if (sel.kind === 'puzzle') {
-        return { ...prev, puzzles: (prev.puzzles || []).filter((p) => p.id !== sel.id) };
-      }
-      if (sel.kind === 'gate') {
-        return { ...prev, gates: (prev.gates || []).filter((g) => g.id !== sel.id) };
-      }
-      if (sel.kind === 'portal') {
-        return { ...prev, portals: (prev.portals || []).filter((pt) => pt.id !== sel.id) };
-      }
-      if (sel.kind === 'animal') {
-        return { ...prev, animals: (prev.animals || []).filter((an) => an.id !== sel.id) };
-      }
-      if (sel.kind === 'boss') {
-        return { ...prev, bosses: (prev.bosses || []).filter((b) => b.id !== sel.id) };
-      }
-      if (sel.kind === 'water') {
-        return { ...prev, waterZones: (prev.waterZones || []).filter((_, i) => i !== sel.index) };
-      }
-      return prev;
-    });
-    setSelection(null);
+    setDraft((prev) => deleteEntitiesFromLevel(prev, deletable));
+    if (explicitSel) {
+      const rmKey = selectionKey(explicitSel);
+      setSelectedItems((prev) => prev.filter((s) => selectionKey(s) !== rmKey));
+    } else {
+      setSelectedItems([]);
+    }
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1465,14 +1543,10 @@ export function EnvironmentEditor({
       const hit = hitTestWorld(wx, wy);
       if (hit) {
         deleteSelection(hit.sel);
-      } else if (draft.customTerrain) {
-        const gx = Math.floor(wx / TILE_GRID_SIZE);
-        const gy = Math.floor(wy / TILE_GRID_SIZE);
-        setDraft((prev) => ({
-          ...prev,
-          terrainTiles: (prev.terrainTiles || []).filter((t) => !(t.gx === gx && t.gy === gy)),
-        }));
-        soundFX.bump();
+      } else {
+        terrainPaintingRef.current = true;
+        lastPaintedCellRef.current = null;
+        eraseTerrainAt(wx, wy, e.shiftKey);
       }
       return;
     }
@@ -1481,12 +1555,16 @@ export function EnvironmentEditor({
       soundFX.coin();
       const uid = `${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`;
       if (activeBrush.kind === 'water') {
-        const nx = Math.max(40, Math.min(draft.worldWidth - 220, snapVal(wx)));
+        const wWidth = activeBrush.defaultWaterWidth || 200;
+        const nx = draft.unlimitedWorld
+          ? Math.max(40, snapVal(wx))
+          : Math.max(40, Math.min(draft.worldWidth - wWidth - 20, snapVal(wx)));
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + wWidth + 40),
           waterZones: [
             ...(prev.waterZones || []),
-            { x: nx, width: activeBrush.defaultWaterWidth || 200, label: 'Sungai Buatan' },
+            { x: nx, width: wWidth, label: 'Sungai Buatan' },
           ],
         }));
         setSelection({ kind: 'water', index: (draft.waterZones || []).length });
@@ -1494,21 +1572,30 @@ export function EnvironmentEditor({
       }
 
       const dims = getItemDims(activeBrush.spriteId, brushScale);
-      const nx = Math.max(8, Math.min(draft.worldWidth - dims.w - 8, snapVal(wx - dims.w / 2)));
+      const nx = draft.unlimitedSpace
+        ? snapVal(wx - dims.w / 2)
+        : draft.unlimitedWorld
+          ? Math.max(8, snapVal(wx - dims.w / 2))
+          : Math.max(8, Math.min(draft.worldWidth - dims.w - 8, snapVal(wx - dims.w / 2)));
       const rawY = wy - dims.h / 2;
       const surfaceTop = findSafeSurfaceY(draft, nx + dims.w / 2, dims.h);
       const nearGround = Math.abs(rawY - surfaceTop) < 26;
-      const ny = nearGround ? surfaceTop : Math.max(16, Math.min(VIEWPORT_H - dims.h - 4, snapVal(rawY)));
+      const ny = nearGround
+        ? surfaceTop
+        : draft.unlimitedSpace
+          ? snapVal(rawY)
+          : Math.min(VIEWPORT_H - dims.h - 4, snapVal(rawY));
 
       if (activeBrush.kind === 'block') {
         const id = `cblk-${uid}`;
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           blocks: [
             ...prev.blocks,
             {
               id,
-              spriteId: activeBrush.spriteId as 'tile_blok_bata' | 'tile_blok_tanya',
+              spriteId: activeBrush.spriteId as PlatformBlockSpriteId,
               x: nx,
               y: ny,
               pixelScale: brushScale,
@@ -1521,6 +1608,7 @@ export function EnvironmentEditor({
         const id = `ccol-${uid}`;
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           collectibles: [
             ...prev.collectibles,
             {
@@ -1539,9 +1627,10 @@ export function EnvironmentEditor({
       } else if (activeBrush.kind === 'enemy') {
         const id = `cene-${uid}`;
         const minX = Math.max(20, nx - 80);
-        const maxX = Math.min(draft.worldWidth - 60, nx + 80);
+        const maxX = draft.unlimitedWorld ? nx + 80 : Math.min(draft.worldWidth - 60, nx + 80);
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, maxX + dims.w + 80),
           enemies: [
             ...prev.enemies,
             {
@@ -1562,6 +1651,7 @@ export function EnvironmentEditor({
         const id = `chaz-${uid}`;
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           hazards: [
             ...(prev.hazards || []),
             {
@@ -1576,16 +1666,18 @@ export function EnvironmentEditor({
         setSelection({ kind: 'hazard', id });
       } else if (activeBrush.kind === 'movingPlatform') {
         const id = `cmp-${uid}`;
+        const endX = draft.unlimitedWorld ? nx + 160 : Math.min(draft.worldWidth - dims.w - 8, nx + 160);
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, endX + dims.w + 80),
           movingPlatforms: [
             ...(prev.movingPlatforms || []),
             {
               id,
-              spriteId: 'platform_awan_gerak',
+              spriteId: activeBrush.spriteId as MovingPlatformSpriteId,
               x: nx,
               y: ny,
-              endX: Math.min(draft.worldWidth - dims.w - 8, nx + 160),
+              endX,
               endY: ny,
               speed: activeBrush.defaultSpeed || 85,
               pixelScale: brushScale,
@@ -1597,6 +1689,7 @@ export function EnvironmentEditor({
         const id = `cgate-${uid}`;
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           gates: [
             ...(prev.gates || []),
             {
@@ -1615,6 +1708,7 @@ export function EnvironmentEditor({
         const isSwitch = activeBrush.spriteId === 'puzzle_saklar';
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           puzzles: [
             ...(prev.puzzles || []),
             isSwitch
@@ -1648,6 +1742,7 @@ export function EnvironmentEditor({
         const id = `cport-${uid}`;
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           portals: [
             ...(prev.portals || []),
             {
@@ -1667,9 +1762,10 @@ export function EnvironmentEditor({
       } else if (activeBrush.kind === 'animal') {
         const id = `canim-${uid}`;
         const minX = Math.max(20, nx - 120);
-        const maxX = Math.min(draft.worldWidth - dims.w - 16, nx + 120);
+        const maxX = draft.unlimitedWorld ? nx + 120 : Math.min(draft.worldWidth - dims.w - 16, nx + 120);
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, maxX + dims.w + 80),
           animals: [
             ...(prev.animals || []),
             {
@@ -1691,11 +1787,12 @@ export function EnvironmentEditor({
       } else if (activeBrush.kind === 'boss') {
         const id = `cboss-${uid}`;
         const minX = Math.max(20, nx - 120);
-        const maxX = Math.min(draft.worldWidth - dims.w - 16, nx + 120);
+        const maxX = draft.unlimitedWorld ? nx + 120 : Math.min(draft.worldWidth - dims.w - 16, nx + 120);
         const bossSprite = activeBrush.spriteId as BossSpriteId;
         const defaultDrop = DEFAULT_BOSS_DROPS[bossSprite];
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, maxX + dims.w + 80),
           bosses: [
             ...(prev.bosses || []),
             {
@@ -1720,6 +1817,7 @@ export function EnvironmentEditor({
         const id = `cprop-${uid}`;
         setDraft((prev) => ({
           ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
           props: [
             ...prev.props,
             {
@@ -1750,15 +1848,45 @@ export function EnvironmentEditor({
     const hit = hitTestWorld(wx, wy);
     if (hit) {
       soundFX.interact();
-      setSelection(hit.sel);
-      dragStateRef.current = {
-        active: true,
-        sel: hit.sel,
-        offsetX: wx - hit.objX,
-        offsetY: wy - hit.objY,
-      };
+      const picked =
+        e.altKey || !isSelectableEntity(hit.sel)
+          ? [hit.sel]
+          : expandSelectionWithGroups(draft, [hit.sel]);
+
+      let nextSelected: SelectionRef[];
+      if (e.shiftKey) {
+        const currentKeys = new Set(selectedItems.map(selectionKey));
+        const pickedKeys = new Set(picked.map(selectionKey));
+        const allAlreadySelected = picked.every((s) => currentKeys.has(selectionKey(s)));
+        if (allAlreadySelected) {
+          nextSelected = selectedItems.filter((s) => !pickedKeys.has(selectionKey(s)));
+        } else {
+          const merged = new Map<string, SelectionRef>();
+          for (const s of selectedItems) merged.set(selectionKey(s), s);
+          for (const p of picked) merged.set(selectionKey(p), p);
+          nextSelected = Array.from(merged.values());
+        }
+      } else if (selectedItems.some((s) => selectionKey(s) === selectionKey(hit.sel))) {
+        nextSelected = selectedItems;
+      } else {
+        nextSelected = picked;
+      }
+
+      setSelectedItems(nextSelected);
+
+      if (nextSelected.length > 0) {
+        const origins = buildDragOrigins(draft, nextSelected);
+        dragStateRef.current = {
+          active: origins.length > 0,
+          startWx: wx,
+          startWy: wy,
+          origins,
+        };
+      }
     } else {
-      setSelection(null);
+      if (!e.shiftKey) setSelectedItems([]);
+      selectMarqueeStartRef.current = { x: wx, y: wy };
+      setSelectMarqueeBox({ x1: wx, y1: wy, x2: wx, y2: wy });
     }
   };
 
@@ -1768,6 +1896,11 @@ export function EnvironmentEditor({
 
     if ((mode === 'biome_segment' || mode === 'tile_grid') && terrainPaintingRef.current) {
       paintTerrainAt(wx, wy, mode);
+      return;
+    }
+
+    if (mode === 'erase' && terrainPaintingRef.current) {
+      eraseTerrainAt(wx, wy, e.shiftKey);
       return;
     }
 
@@ -1781,316 +1914,166 @@ export function EnvironmentEditor({
       return;
     }
 
+    if (mode === 'select' && selectMarqueeStartRef.current) {
+      setSelectMarqueeBox({
+        x1: selectMarqueeStartRef.current.x,
+        y1: selectMarqueeStartRef.current.y,
+        x2: wx,
+        y2: wy,
+      });
+      return;
+    }
+
     const drag = dragStateRef.current;
     if (!drag || !drag.active) return;
 
-    const nx = snapVal(wx - drag.offsetX);
-    const ny = snapVal(wy - drag.offsetY);
-
-    setDraft((prev) => {
-      if (drag.sel.kind === 'spawn') {
-        return { ...prev, spawnX: Math.max(20, Math.min(prev.worldWidth - 120, nx)) };
-      }
-      if (drag.sel.kind === 'goal') {
-        return { ...prev, goalX: Math.max(120, Math.min(prev.worldWidth - 64, nx)) };
-      }
-      if (drag.sel.kind === 'water') {
-        const waters = [...(prev.waterZones || [])];
-        const target = waters[drag.sel.index];
-        if (!target) return prev;
-        waters[drag.sel.index] = {
-          ...target,
-          x: Math.max(20, Math.min(prev.worldWidth - target.width - 20, nx)),
-        };
-        return { ...prev, waterZones: waters };
-      }
-      if (drag.sel.kind === 'block') {
-        return {
-          ...prev,
-          blocks: prev.blocks.map((b) => {
-            if (b.id !== (drag.sel as { kind: 'block'; id: string }).id) return b;
-            const sz = 16 * getEffectiveScale(b);
-            return {
-              ...b,
-              x: Math.max(0, Math.min(prev.worldWidth - sz, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - sz, ny)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'collectible') {
-        return {
-          ...prev,
-          collectibles: prev.collectibles.map((c) => {
-            if (c.id !== (drag.sel as { kind: 'collectible'; id: string }).id) return c;
-            const d = getItemDims(c.spriteId, getEffectiveScale(c));
-            return {
-              ...c,
-              x: Math.max(0, Math.min(prev.worldWidth - d.w, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - d.h, ny)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'enemy') {
-        return {
-          ...prev,
-          enemies: prev.enemies.map((en) => {
-            if (en.id !== (drag.sel as { kind: 'enemy'; id: string }).id) return en;
-            const d = getItemDims(en.spriteId, getEffectiveScale(en));
-            const span = Math.max(60, en.maxX - en.minX);
-            const clampedX = Math.max(20, Math.min(prev.worldWidth - d.w, nx));
-            return {
-              ...en,
-              x: clampedX,
-              y: Math.max(16, Math.min(VIEWPORT_H - d.h, ny)),
-              minX: Math.max(10, clampedX - Math.round(span / 2)),
-              maxX: Math.min(prev.worldWidth - d.w, clampedX + Math.round(span / 2)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'hazard') {
-        return {
-          ...prev,
-          hazards: (prev.hazards || []).map((hz) => {
-            if (hz.id !== (drag.sel as { kind: 'hazard'; id: string }).id) return hz;
-            const d = getItemDims(hz.spriteId, getEffectiveScale(hz));
-            return {
-              ...hz,
-              x: Math.max(0, Math.min(prev.worldWidth - d.w, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - d.h, ny)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'movingPlatform') {
-        return {
-          ...prev,
-          movingPlatforms: (prev.movingPlatforms || []).map((mp) => {
-            if (mp.id !== (drag.sel as { kind: 'movingPlatform'; id: string }).id) return mp;
-            const d = getItemDims(mp.spriteId, getEffectiveScale(mp));
-            const dx = Math.max(0, Math.min(prev.worldWidth - d.w, nx)) - mp.x;
-            const dy = Math.max(16, Math.min(VIEWPORT_H - d.h, ny)) - mp.y;
-            return {
-              ...mp,
-              x: mp.x + dx,
-              y: mp.y + dy,
-              endX: Math.max(0, Math.min(prev.worldWidth - d.w, mp.endX + dx)),
-              endY: Math.max(16, Math.min(VIEWPORT_H - d.h, mp.endY + dy)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'gate') {
-        return {
-          ...prev,
-          gates: (prev.gates || []).map((gt) => {
-            if (gt.id !== (drag.sel as { kind: 'gate'; id: string }).id) return gt;
-            const d = getItemDims(gt.spriteId, getEffectiveScale(gt));
-            return {
-              ...gt,
-              x: Math.max(0, Math.min(prev.worldWidth - d.w, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - d.h, ny)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'puzzle') {
-        return {
-          ...prev,
-          puzzles: (prev.puzzles || []).map((pz) => {
-            if (pz.id !== (drag.sel as { kind: 'puzzle'; id: string }).id) return pz;
-            const d = getItemDims(pz.spriteId, getEffectiveScale(pz));
-            return {
-              ...pz,
-              x: Math.max(0, Math.min(prev.worldWidth - d.w, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - d.h, ny)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'portal') {
-        return {
-          ...prev,
-          portals: (prev.portals || []).map((pt) => {
-            if (pt.id !== (drag.sel as { kind: 'portal'; id: string }).id) return pt;
-            const d = getItemDims(pt.spriteId, getEffectiveScale(pt));
-            return {
-              ...pt,
-              x: Math.max(0, Math.min(prev.worldWidth - d.w, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - d.h, ny)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'animal') {
-        return {
-          ...prev,
-          animals: (prev.animals || []).map((an) => {
-            if (an.id !== (drag.sel as { kind: 'animal'; id: string }).id) return an;
-            const d = getItemDims(an.spriteId, getEffectiveScale(an));
-            const span = Math.max(80, an.maxX - an.minX);
-            const clampedX = Math.max(20, Math.min(prev.worldWidth - d.w, nx));
-            return {
-              ...an,
-              x: clampedX,
-              y: Math.max(12, Math.min(VIEWPORT_H - d.h, ny)),
-              minX: Math.max(10, clampedX - Math.round(span / 2)),
-              maxX: Math.min(prev.worldWidth - d.w, clampedX + Math.round(span / 2)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'boss') {
-        return {
-          ...prev,
-          bosses: (prev.bosses || []).map((bs) => {
-            if (bs.id !== (drag.sel as { kind: 'boss'; id: string }).id) return bs;
-            const d = getItemDims(bs.spriteId, getEffectiveScale(bs));
-            const span = Math.max(100, bs.maxX - bs.minX);
-            const clampedX = Math.max(20, Math.min(prev.worldWidth - d.w, nx));
-            return {
-              ...bs,
-              x: clampedX,
-              y: Math.max(16, Math.min(VIEWPORT_H - d.h, ny)),
-              minX: Math.max(10, clampedX - Math.round(span / 2)),
-              maxX: Math.min(prev.worldWidth - d.w, clampedX + Math.round(span / 2)),
-            };
-          }),
-        };
-      }
-      if (drag.sel.kind === 'prop') {
-        return {
-          ...prev,
-          props: prev.props.map((pr) => {
-            if (pr.id !== (drag.sel as { kind: 'prop'; id: string }).id) return pr;
-            const d = getItemDims(pr.spriteId, getEffectiveScale(pr));
-            return {
-              ...pr,
-              x: Math.max(0, Math.min(prev.worldWidth - d.w, nx)),
-              y: Math.max(8, Math.min(VIEWPORT_H - d.h, ny)),
-            };
-          }),
-        };
-      }
-      return prev;
-    });
+    const dx = snapVal(wx - drag.startWx);
+    const dy = snapVal(wy - drag.startWy);
+    setDraft((prev) => moveSelectionFromOrigins(prev, drag.origins, dx, dy));
   };
 
   const handleCanvasMouseUp = () => {
+    const draggedSpawn = Boolean(
+      dragStateRef.current?.active &&
+        dragStateRef.current.origins.some((o) => o.sel.kind === 'spawn')
+    );
+    if (mode === 'select' && selectMarqueeStartRef.current && selectMarqueeBox) {
+      const bx = Math.min(selectMarqueeBox.x1, selectMarqueeBox.x2);
+      const by = Math.min(selectMarqueeBox.y1, selectMarqueeBox.y2);
+      const bw = Math.abs(selectMarqueeBox.x2 - selectMarqueeBox.x1);
+      const bh = Math.abs(selectMarqueeBox.y2 - selectMarqueeBox.y1);
+      if (bw >= 8 || bh >= 8) {
+        const inside = getOrderedEntities(draft)
+          .filter((ent) => ent.x + ent.w >= bx && ent.x <= bx + bw && ent.y + ent.h >= by && ent.y <= by + bh)
+          .map((ent) => ent.sel);
+        const expanded = expandSelectionWithGroups(draft, inside);
+        if (expanded.length > 0) {
+          soundFX.interact();
+          setSelectedItems(expanded);
+        }
+      }
+    }
+    if (draggedSpawn && cameraFollowChar) {
+      followCharacterCamera(draft);
+    }
+    selectMarqueeStartRef.current = null;
+    setSelectMarqueeBox(null);
     dragStateRef.current = null;
     terrainPaintingRef.current = false;
     lastPaintedCellRef.current = null;
     marqueeStartRef.current = null;
   };
 
-  const duplicateSelected = () => {
-    if (!selection) return;
-    const uid = `dup-${Date.now().toString(36)}`;
-    soundFX.coin();
-    if (selection.kind === 'prop') {
-      const orig = draft.props.find((p) => p.id === selection.id);
-      if (!orig) return;
-      const copy = { ...orig, id: uid, x: Math.min(draft.worldWidth - 60, orig.x + 48) };
-      setDraft((prev) => ({ ...prev, props: [...prev.props, copy] }));
-      setSelection({ kind: 'prop', id: uid });
-    } else if (selection.kind === 'block') {
-      const orig = draft.blocks.find((b) => b.id === selection.id);
-      if (!orig) return;
-      const copy = { ...orig, id: uid, x: Math.min(draft.worldWidth - 52, orig.x + 48) };
-      setDraft((prev) => ({ ...prev, blocks: [...prev.blocks, copy] }));
-      setSelection({ kind: 'block', id: uid });
-    } else if (selection.kind === 'collectible') {
-      const orig = draft.collectibles.find((c) => c.id === selection.id);
-      if (!orig) return;
-      const copy = { ...orig, id: uid, x: Math.min(draft.worldWidth - 40, orig.x + 42) };
-      setDraft((prev) => ({ ...prev, collectibles: [...prev.collectibles, copy] }));
-      setSelection({ kind: 'collectible', id: uid });
-    } else if (selection.kind === 'enemy') {
-      const orig = draft.enemies.find((e) => e.id === selection.id);
-      if (!orig) return;
-      const copy = {
-        ...orig,
-        id: uid,
-        x: Math.min(draft.worldWidth - 60, orig.x + 60),
-        minX: Math.min(draft.worldWidth - 100, orig.minX + 60),
-        maxX: Math.min(draft.worldWidth - 40, orig.maxX + 60),
-      };
-      setDraft((prev) => ({ ...prev, enemies: [...prev.enemies, copy] }));
-      setSelection({ kind: 'enemy', id: uid });
-    } else if (selection.kind === 'hazard') {
-      const orig = (draft.hazards || []).find((h) => h.id === selection.id);
-      if (!orig) return;
-      const copy = { ...orig, id: uid, x: Math.min(draft.worldWidth - 50, orig.x + 48) };
-      setDraft((prev) => ({ ...prev, hazards: [...(prev.hazards || []), copy] }));
-      setSelection({ kind: 'hazard', id: uid });
-    } else if (selection.kind === 'movingPlatform') {
-      const orig = (draft.movingPlatforms || []).find((m) => m.id === selection.id);
-      if (!orig) return;
-      const copy = {
-        ...orig,
-        id: uid,
-        x: Math.min(draft.worldWidth - 80, orig.x + 60),
-        endX: Math.min(draft.worldWidth - 60, orig.endX + 60),
-      };
-      setDraft((prev) => ({ ...prev, movingPlatforms: [...(prev.movingPlatforms || []), copy] }));
-      setSelection({ kind: 'movingPlatform', id: uid });
-    } else if (selection.kind === 'gate') {
-      const orig = (draft.gates || []).find((g) => g.id === selection.id);
-      if (!orig) return;
-      const copy = { ...orig, id: uid, x: Math.min(draft.worldWidth - 60, orig.x + 56) };
-      setDraft((prev) => ({ ...prev, gates: [...(prev.gates || []), copy] }));
-      setSelection({ kind: 'gate', id: uid });
-    } else if (selection.kind === 'puzzle') {
-      const orig = (draft.puzzles || []).find((pz) => pz.id === selection.id);
-      if (!orig) return;
-      const copy = {
-        ...orig,
-        id: uid,
-        x: Math.min(draft.worldWidth - 60, orig.x + 56),
-        choices: orig.choices ? [...orig.choices] : undefined,
-      };
-      setDraft((prev) => ({ ...prev, puzzles: [...(prev.puzzles || []), copy] }));
-      setSelection({ kind: 'puzzle', id: uid });
-    } else if (selection.kind === 'portal') {
-      const orig = (draft.portals || []).find((pt) => pt.id === selection.id);
-      if (!orig) return;
-      const copy = {
-        ...orig,
-        id: uid,
-        x: Math.min(draft.worldWidth - 70, orig.x + 64),
-        spawnPool: [...orig.spawnPool],
-      };
-      setDraft((prev) => ({ ...prev, portals: [...(prev.portals || []), copy] }));
-      setSelection({ kind: 'portal', id: uid });
-    } else if (selection.kind === 'animal') {
-      const orig = (draft.animals || []).find((an) => an.id === selection.id);
-      if (!orig) return;
-      const copy = {
-        ...orig,
-        id: uid,
-        x: Math.min(draft.worldWidth - 60, orig.x + 56),
-        minX: Math.min(draft.worldWidth - 100, orig.minX + 56),
-        maxX: Math.min(draft.worldWidth - 40, orig.maxX + 56),
-      };
-      setDraft((prev) => ({ ...prev, animals: [...(prev.animals || []), copy] }));
-      setSelection({ kind: 'animal', id: uid });
-    } else if (selection.kind === 'boss') {
-      const orig = (draft.bosses || []).find((bs) => bs.id === selection.id);
-      if (!orig) return;
-      const copy = {
-        ...orig,
-        id: uid,
-        x: Math.min(draft.worldWidth - 90, orig.x + 90),
-        minX: Math.min(draft.worldWidth - 150, orig.minX + 90),
-        maxX: Math.min(draft.worldWidth - 60, orig.maxX + 90),
-        dropCollectible: orig.dropCollectible ? { ...orig.dropCollectible } : undefined,
-      };
-      setDraft((prev) => ({ ...prev, bosses: [...(prev.bosses || []), copy] }));
-      setSelection({ kind: 'boss', id: uid });
+  const copySelectedObjects = () => {
+    const clip = copyEntitiesToClipboard(draft, selectedItems);
+    if (!clip) {
+      setStatusToast('Pilih minimal 1 objek (atau grup) terlebih dahulu untuk disalin!');
+      return;
     }
+    soundFX.interact();
+    setObjectClipboard(clip);
+    setStatusToast(`${countClipboardItems(clip)} objek disalin ke clipboard! Tekan TEMPEL / Ctrl+V.`);
   };
+
+  const pasteObjectClipboard = (offsetPx = 48) => {
+    if (!objectClipboard) {
+      setStatusToast('Clipboard objek masih kosong! Pilih objek lalu klik SALIN (Ctrl+C).');
+      return;
+    }
+    soundFX.coin();
+    const selBounds = getSelectionBounds(draft, selectedItems.filter(isSelectableEntity));
+    const tx = selBounds ? snapVal(selBounds.minX + offsetPx) : snapVal(cameraX + 120);
+    const ty = selBounds
+      ? snapVal(selBounds.minY)
+      : Math.round(cameraY + VIEWPORT_H * 0.5 - objectClipboard.heightPx / 2);
+    const { nextLevel, pastedSelections } = pasteClipboardEntities(draft, objectClipboard, tx, ty);
+    setDraft(nextLevel);
+    setSelectedItems(pastedSelections);
+    setStatusToast(`${pastedSelections.length} objek berhasil ditempel!`);
+  };
+
+  const duplicateSelected = () => {
+    const clip = copyEntitiesToClipboard(draft, selectedItems);
+    if (!clip) return;
+    const bounds = getSelectionBounds(draft, selectedItems.filter(isSelectableEntity));
+    if (!bounds) return;
+    soundFX.coin();
+    const { nextLevel, pastedSelections } = pasteClipboardEntities(
+      draft,
+      clip,
+      snapVal(bounds.minX + 48),
+      bounds.minY
+    );
+    setDraft(nextLevel);
+    setSelectedItems(pastedSelections);
+    setStatusToast(`${pastedSelections.length} objek diduplikasi!`);
+  };
+
+  const groupSelected = () => {
+    const selectable = selectedItems.filter(isSelectableEntity);
+    if (selectable.length < 2) {
+      setStatusToast('Pilih minimal 2 objek (tahan Shift+Klik atau seret kotak pilih) untuk digrup!');
+      return;
+    }
+    soundFX.correct();
+    const gid = `grp-${Date.now().toString(36)}`;
+    setDraft((prev) => setEntitiesGroup(prev, selectable, gid));
+    setStatusToast(`${selectable.length} objek berhasil digabung menjadi 1 grup!`);
+  };
+
+  const ungroupSelected = () => {
+    const selectable = selectedItems.filter(isSelectableEntity);
+    if (selectable.length === 0) return;
+    soundFX.interact();
+    setDraft((prev) => setEntitiesGroup(prev, selectable, undefined));
+    setStatusToast('Grup objek dipisahkan kembali menjadi objek satuan.');
+  };
+
+  const jumpCameraToSelection = (sel: SelectionRef) => {
+    const r = getSelectionRect(draft, sel);
+    if (!r) return;
+    panCameraTo(r.x - VIEWPORT_W / 2 + r.w / 2, r.y - VIEWPORT_H / 2 + r.h / 2);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 'c') {
+        if (selectedItems.some(isSelectableEntity)) {
+          e.preventDefault();
+          copySelectedObjects();
+        }
+      } else if (mod && k === 'v') {
+        if (objectClipboard) {
+          e.preventDefault();
+          pasteObjectClipboard();
+        }
+      } else if (mod && k === 'd') {
+        if (selectedItems.some(isSelectableEntity)) {
+          e.preventDefault();
+          duplicateSelected();
+        }
+      } else if (mod && k === 'g') {
+        e.preventDefault();
+        groupSelected();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedItems.some((s) => s.kind !== 'spawn' && s.kind !== 'goal')) {
+          e.preventDefault();
+          deleteSelection();
+        }
+      } else if (e.key === 'Escape') {
+        setSelectedItems([]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const clearTotalCanvas = () => {
     soundFX.bump();
@@ -2116,6 +2099,17 @@ export function EnvironmentEditor({
     setStatusToast('Kanvas & lantai dikosongkan total! Gunakan Kuas Lantai 48×48 untuk membangun dari nol.');
   };
 
+  const clearFloorOnly = () => {
+    soundFX.bump();
+    setDraft((prev) => ({
+      ...prev,
+      customTerrain: true,
+      terrainTiles: [],
+      waterZones: [],
+    }));
+    setStatusToast('Semua lantai dihapus! Kanvas sekarang 100% full canvas.');
+  };
+
   const fillBaseFloor = () => {
     soundFX.correct();
     setDraft((prev) => ({
@@ -2132,7 +2126,8 @@ export function EnvironmentEditor({
       const snapFloor = (x: number, oldY: number, oldH: number, newH: number) => {
         const surfOld = findSafeSurfaceY(prev, x, oldH);
         if (Math.abs(oldY - surfOld) <= 8) return findSafeSurfaceY(prev, x, newH);
-        return Math.max(8, Math.min(VIEWPORT_H - newH, oldY));
+        if (prev.unlimitedSpace) return oldY;
+        return Math.min(VIEWPORT_H - newH, oldY);
       };
 
       if (sel.kind === 'prop') {
@@ -2151,9 +2146,9 @@ export function EnvironmentEditor({
           ...prev,
           blocks: prev.blocks.map((b) => {
             if (b.id !== sel.id) return b;
-            const oldSz = 16 * getEffectiveScale(b);
-            const newSz = 16 * safeScale;
-            return { ...b, pixelScale: safeScale, y: snapFloor(b.x, b.y, oldSz, newSz) };
+            const oldDims = getItemDims(b.spriteId, getEffectiveScale(b));
+            const newDims = getItemDims(b.spriteId, safeScale);
+            return { ...b, pixelScale: safeScale, y: snapFloor(b.x, b.y, oldDims.h, newDims.h) };
           }),
         };
       }
@@ -2312,6 +2307,166 @@ export function EnvironmentEditor({
     </div>
   );
 
+  const orderedList = getOrderedEntities(draft);
+  const selectedKeySet = new Set(selectedItems.map(selectionKey));
+  const selectedSelectable = selectedItems.filter(isSelectableEntity);
+  const selectedEntityInfos = orderedList.filter((e) => selectedKeySet.has(selectionKey(e.sel)));
+  const activeGroupIds = Array.from(
+    new Set(orderedList.map((e) => e.groupId).filter((g): g is string => Boolean(g)))
+  );
+  const singleEntityInfo =
+    selection && isSelectableEntity(selection)
+      ? orderedList.find((e) => selectionKey(e.sel) === selectionKey(selection)) || null
+      : null;
+
+  const nudgeSelection = (targets: SelectionRef[], dx: number, dy: number) => {
+    const origins = buildDragOrigins(draft, targets);
+    if (origins.length === 0) return;
+    setDraft((prev) => moveSelectionFromOrigins(prev, origins, dx, dy));
+  };
+
+  const renderLayerGroupBox = (
+    targets: SelectionRef[],
+    currentLayer?: ObjectLayer,
+    currentZ?: number,
+    currentGroupId?: string
+  ) => {
+    const anyGrouped =
+      Boolean(currentGroupId) || selectedEntityInfos.some((info) => Boolean(info.groupId));
+    return (
+      <div className="bg-[#FAF5FF] border-2 border-[#7E22CE]/30 rounded-xl p-2.5 space-y-2 text-xs">
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-pixel text-[10px] text-[#7E22CE] flex items-center gap-1">
+            <Layers className="w-3.5 h-3.5" /> LAYER & URUTAN
+          </span>
+          {currentZ !== undefined && (
+            <span className="text-[10px] font-bold text-[#6B21A8] bg-white px-1.5 py-0.5 rounded border border-[#7E22CE]/30">
+              Z: {currentZ}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 gap-1">
+          {(
+            [
+              { id: 'bg', label: 'Belakang (BG)' },
+              { id: 'mid', label: 'Tengah (MID)' },
+              { id: 'fg', label: 'Depan (FG)' },
+            ] as Array<{ id: ObjectLayer; label: string }>
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              onClick={() => {
+                soundFX.interact();
+                setDraft((p) => setEntitiesLayer(p, targets, opt.id));
+              }}
+              className={`py-1 px-1 rounded-lg text-[10px] font-bold border whitespace-nowrap ${
+                currentLayer === opt.id
+                  ? 'bg-[#7E22CE] text-white border-[#7E22CE]'
+                  : 'bg-white text-[#3B2F4A] border-[#CBD5E1] hover:bg-[#F3E8FF]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          <button
+            onClick={() => {
+              soundFX.interact();
+              setDraft((p) => reorderEntitiesZ(p, targets, 'forward'));
+            }}
+            className="py-1 px-1 rounded-lg bg-white border border-[#CBD5E1] hover:bg-[#F3E8FF] text-[10px] font-bold flex items-center justify-center gap-0.5 whitespace-nowrap"
+            title="Naikkan 1 tingkat"
+          >
+            <ArrowUp className="w-3 h-3" /> Naik
+          </button>
+          <button
+            onClick={() => {
+              soundFX.interact();
+              setDraft((p) => reorderEntitiesZ(p, targets, 'backward'));
+            }}
+            className="py-1 px-1 rounded-lg bg-white border border-[#CBD5E1] hover:bg-[#F3E8FF] text-[10px] font-bold flex items-center justify-center gap-0.5 whitespace-nowrap"
+            title="Turunkan 1 tingkat"
+          >
+            <ArrowDown className="w-3 h-3" /> Turun
+          </button>
+          <button
+            onClick={() => {
+              soundFX.interact();
+              setDraft((p) => reorderEntitiesZ(p, targets, 'front'));
+            }}
+            className="py-1 px-1 rounded-lg bg-white border border-[#CBD5E1] hover:bg-[#F3E8FF] text-[10px] font-bold whitespace-nowrap"
+            title="Taruh paling depan di layer ini"
+          >
+            ⤒ Depan
+          </button>
+          <button
+            onClick={() => {
+              soundFX.interact();
+              setDraft((p) => reorderEntitiesZ(p, targets, 'back'));
+            }}
+            className="py-1 px-1 rounded-lg bg-white border border-[#CBD5E1] hover:bg-[#F3E8FF] text-[10px] font-bold whitespace-nowrap"
+            title="Taruh paling belakang di layer ini"
+          >
+            ⤓ Belakang
+          </button>
+        </div>
+
+        {singleEntityInfo && (
+          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+            <label className="font-bold text-[11px]">
+              Posisi X (px)
+              <input
+                type="number"
+                value={Math.round(singleEntityInfo.x)}
+                onChange={(e) => {
+                  const nx = Number(e.target.value);
+                  if (!Number.isFinite(nx)) return;
+                  nudgeSelection([singleEntityInfo.sel], nx - singleEntityInfo.x, 0);
+                }}
+                className="w-full mt-0.5 px-2 py-1 rounded-lg border border-[#3B2F4A]/50 bg-white text-xs"
+              />
+            </label>
+            <label className="font-bold text-[11px]">
+              Posisi Y (px)
+              <input
+                type="number"
+                value={Math.round(singleEntityInfo.y)}
+                onChange={(e) => {
+                  const ny = Number(e.target.value);
+                  if (!Number.isFinite(ny)) return;
+                  nudgeSelection([singleEntityInfo.sel], 0, ny - singleEntityInfo.y);
+                }}
+                className="w-full mt-0.5 px-2 py-1 rounded-lg border border-[#3B2F4A]/50 bg-white text-xs"
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {targets.length >= 2 && (
+            <button
+              onClick={groupSelected}
+              className="flex-1 py-1 px-2 rounded-lg bg-[#DDD6FE] hover:bg-[#C4B5FD] border border-[#3B2F4A] font-pixel text-[9px] whitespace-nowrap"
+            >
+              GABUNG GRUP ({targets.length})
+            </button>
+          )}
+          {anyGrouped && (
+            <button
+              onClick={ungroupSelected}
+              className="flex-1 py-1 px-2 rounded-lg bg-[#FFE4EC] hover:bg-[#FFCDD9] border border-[#3B2F4A] font-pixel text-[9px] whitespace-nowrap"
+            >
+              PISAH GRUP
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="w-full max-w-6xl mx-auto space-y-3 pb-8">
       {/* Studio Top Bar */}
@@ -2362,6 +2517,15 @@ export function EnvironmentEditor({
           >
             <Grid className="w-3.5 h-3.5" />
             {snapGrid ? 'GRID ON' : 'BEBAS'}
+          </button>
+
+          <button
+            onClick={clearFloorOnly}
+            title="Hapus semua lantai default/custom agar menjadi full canvas tanpa menghilangkan objek"
+            className="pixel-btn bg-[#FED7AA] hover:bg-[#FDBA74] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <Eraser className="w-3.5 h-3.5" />
+            HAPUS LANTAI
           </button>
 
           <button
@@ -2615,20 +2779,88 @@ export function EnvironmentEditor({
 
         <div className="flex items-center gap-1.5 text-xs font-bold text-[#5C4B6E]">
           <button
-            onClick={() => setSelection({ kind: 'spawn' })}
+            onClick={() => {
+              setSelection({ kind: 'spawn' });
+              jumpCameraToSelection({ kind: 'spawn' });
+            }}
             className="px-2.5 py-1 rounded-lg border border-[#3B2F4A]/30 bg-[#EEF8FF] text-[11px] flex items-center gap-1 whitespace-nowrap"
           >
-            <UserCheck className="w-3.5 h-3.5 text-[#0284C7]" /> Awal ({draft.spawnX})
+            <UserCheck className="w-3.5 h-3.5 text-[#0284C7]" /> Awal ({draft.spawnX},{' '}
+            {typeof draft.spawnY === 'number' ? draft.spawnY : 'Auto'})
           </button>
           {draft.gameMode !== 'survival' && (
             <button
-              onClick={() => setSelection({ kind: 'goal' })}
+              onClick={() => {
+                setSelection({ kind: 'goal' });
+                jumpCameraToSelection({ kind: 'goal' });
+              }}
               className="px-2.5 py-1 rounded-lg border border-[#3B2F4A]/30 bg-[#FEF3C7] text-[11px] flex items-center gap-1 whitespace-nowrap"
             >
               <Flag className="w-3.5 h-3.5 text-[#D97706]" /> Finish ({draft.goalX})
             </button>
           )}
         </div>
+      </div>
+
+      {/* Fast Object Copy-Paste, Grouping & Multi-Select Bar */}
+      <div className="pixel-panel rounded-2xl px-3.5 py-2 bg-[#FAF5FF] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-pixel text-[10px] text-[#7E22CE] mr-1 whitespace-nowrap">
+            {selectedItems.length === 0
+              ? 'PILIH OBJEK:'
+              : `${selectedItems.length} TERPILIH:`}
+          </span>
+          <button
+            disabled={selectedSelectable.length === 0}
+            onClick={copySelectedObjects}
+            className="pixel-btn bg-[#DDF2FD] disabled:opacity-45 px-2.5 py-1 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            title="Salin objek/grup terpilih (Ctrl+C)"
+          >
+            <Copy className="w-3.5 h-3.5" /> SALIN (Ctrl+C)
+          </button>
+          <button
+            disabled={!objectClipboard}
+            onClick={() => pasteObjectClipboard()}
+            className="pixel-btn bg-[#DCFCE7] disabled:opacity-45 px-2.5 py-1 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            title="Tempel objek/grup tersalin (Ctrl+V)"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" /> TEMPEL
+            {objectClipboard ? ` (${countClipboardItems(objectClipboard)})` : ''}
+          </button>
+          <button
+            disabled={selectedSelectable.length === 0}
+            onClick={duplicateSelected}
+            className="pixel-btn bg-[#FEF3C7] disabled:opacity-45 px-2.5 py-1 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            title="Duplikat cepat di sampingnya (Ctrl+D)"
+          >
+            DUPLIKAT
+          </button>
+          <button
+            disabled={selectedSelectable.length < 2}
+            onClick={groupSelected}
+            className="pixel-btn bg-[#DDD6FE] disabled:opacity-45 px-2.5 py-1 rounded-xl font-pixel text-[10px] whitespace-nowrap shrink-0"
+            title="Gabungkan beberapa objek menjadi 1 grup (Ctrl+G)"
+          >
+            GABUNG GRUP
+          </button>
+          <button
+            disabled={!selectedEntityInfos.some((e) => Boolean(e.groupId))}
+            onClick={ungroupSelected}
+            className="pixel-btn bg-white disabled:opacity-45 px-2.5 py-1 rounded-xl font-pixel text-[10px] whitespace-nowrap shrink-0"
+          >
+            PISAH GRUP
+          </button>
+          <button
+            disabled={selectedItems.filter((s) => s.kind !== 'spawn' && s.kind !== 'goal').length === 0}
+            onClick={() => deleteSelection()}
+            className="pixel-btn bg-[#FFE4EC] text-[#DC2626] disabled:opacity-45 px-2.5 py-1 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> HAPUS
+          </button>
+        </div>
+        <span className="text-[11px] font-semibold text-[#5C4B6E]">
+          Tips: Seret kotak di mode Pilih atau Shift+Klik untuk pilih banyak objek; Alt+Klik untuk pilih 1 bagian grup.
+        </span>
       </div>
 
       {/* Contextual Terrain / Area Copy-Paste Sub-Toolbar */}
@@ -2661,7 +2893,7 @@ export function EnvironmentEditor({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {mode === 'tile_grid' && (
               <button
                 onClick={() => setTileEraseSubmode((v) => !v)}
@@ -2672,6 +2904,12 @@ export function EnvironmentEditor({
                 {tileEraseSubmode ? 'MODE: HAPUS 1 BLOK' : 'PASANG BLOK'}
               </button>
             )}
+            <button
+              onClick={clearFloorOnly}
+              className="pixel-btn bg-[#FFE4EC] hover:bg-[#FFCDD9] px-3 py-1 rounded-xl font-pixel text-[10px] whitespace-nowrap"
+            >
+              HAPUS SEMUA LANTAI
+            </button>
             <button
               onClick={fillBaseFloor}
               className="pixel-btn bg-[#DCFCE7] px-3 py-1 rounded-xl font-pixel text-[10px] whitespace-nowrap"
@@ -2741,40 +2979,145 @@ export function EnvironmentEditor({
         />
       </div>
 
-      {/* Horizontal World Camera Scroller */}
-      <div className="pixel-panel rounded-2xl px-4 py-2 bg-[#FFFDF9] flex items-center gap-3">
+      {/* 2D World Camera Scroller (Supports Unlimited Horizontal & 360° Space Mode) */}
+      <div className="pixel-panel rounded-2xl px-3.5 py-2 bg-[#FFFDF9] flex flex-wrap items-center gap-2">
         <button
-          onClick={() => setCameraX((c) => Math.max(0, c - 240))}
-          className="pixel-btn bg-[#F3EDF7] p-1.5 rounded-lg"
+          onClick={() => panCameraTo(0, 0)}
+          className="pixel-btn bg-[#F3EDF7] px-2 py-1 rounded-lg font-pixel text-[10px] whitespace-nowrap shrink-0"
+          title="Kembali ke titik asal (0, 0)"
+        >
+          0,0
+        </button>
+        <button
+          onClick={() => panCameraTo(cameraX - 240, cameraY)}
+          className="pixel-btn bg-[#F3EDF7] p-1.5 rounded-lg shrink-0"
           aria-label="Geser kamera kiri"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
-        <div className="flex-1 flex items-center gap-3">
-          <span className="font-pixel text-[10px] text-[#49639E] whitespace-nowrap">
-            KAMERA {Math.round(cameraX)}px / {draft.worldWidth}px
+        <div className="flex-1 min-w-[190px] flex items-center gap-2.5">
+          <span className="font-pixel text-[10px] text-[#49639E] whitespace-nowrap tabular-nums">
+            KAMERA X:{Math.round(cameraX)} Y:{Math.round(cameraY)} /{' '}
+            {draft.unlimitedSpace
+              ? '∞ 360°'
+              : draft.unlimitedWorld
+                ? `∞ (${draft.worldWidth}px)`
+                : `${draft.worldWidth}px`}
           </span>
           <input
             type="range"
-            min={0}
-            max={Math.max(0, draft.worldWidth - VIEWPORT_W)}
-            value={Math.min(cameraX, Math.max(0, draft.worldWidth - VIEWPORT_W))}
-            onChange={(e) => setCameraX(Number(e.target.value))}
+            min={draft.unlimitedSpace ? Math.min(-1200, cameraX - 1200) : 0}
+            max={
+              draft.unlimitedSpace || draft.unlimitedWorld
+                ? Math.max(draft.worldWidth - VIEWPORT_W, cameraX + 2400)
+                : Math.max(0, draft.worldWidth - VIEWPORT_W)
+            }
+            value={
+              draft.unlimitedSpace || draft.unlimitedWorld
+                ? cameraX
+                : Math.min(cameraX, Math.max(0, draft.worldWidth - VIEWPORT_W))
+            }
+            onChange={(e) => panCameraTo(Number(e.target.value), cameraY)}
             className="w-full accent-[#FF6B8B]"
           />
         </div>
         <button
-          onClick={() => setCameraX((c) => Math.min(Math.max(0, draft.worldWidth - VIEWPORT_W), c + 240))}
-          className="pixel-btn bg-[#F3EDF7] p-1.5 rounded-lg"
+          onClick={() => panCameraTo(cameraX + 240, cameraY)}
+          className="pixel-btn bg-[#F3EDF7] p-1.5 rounded-lg shrink-0"
           aria-label="Geser kamera kanan"
         >
           <ChevronRight className="w-4 h-4" />
+        </button>
+        <button
+          onClick={() => panCameraTo(cameraX, cameraY - 192)}
+          className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] px-2 py-1 rounded-lg font-pixel text-[10px] flex items-center gap-0.5 whitespace-nowrap shrink-0"
+          title="Geser kamera ke atas (bangun platform ke langit tanpa batas!)"
+        >
+          <ArrowUp className="w-3.5 h-3.5" /> ATAS
+        </button>
+        <button
+          onClick={() => panCameraTo(cameraX, cameraY + 192)}
+          className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] px-2 py-1 rounded-lg font-pixel text-[10px] flex items-center gap-0.5 whitespace-nowrap shrink-0"
+          title="Geser kamera ke bawah"
+        >
+          <ArrowDown className="w-3.5 h-3.5" /> BAWAH
+        </button>
+        <input
+          type="number"
+          step={120}
+          value={Math.round(cameraX)}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) panCameraTo(v, cameraY);
+          }}
+          className="w-20 px-2 py-1 rounded-lg border-2 border-[#3B2F4A]/40 bg-white text-xs font-bold"
+          title="Koordinat X Kamera"
+        />
+        <input
+          type="number"
+          step={96}
+          value={Math.round(cameraY)}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) panCameraTo(cameraX, v);
+          }}
+          className="w-20 px-2 py-1 rounded-lg border-2 border-[#3B2F4A]/40 bg-white text-xs font-bold"
+          title="Koordinat Y Kamera (negatif = ke atas langit)"
+        />
+        <button
+          onClick={() => {
+            soundFX.interact();
+            const nextFollow = !cameraFollowChar;
+            setCameraFollowChar(nextFollow);
+            setDraft((prev) => ({ ...prev, cameraFollow: nextFollow }));
+            if (nextFollow) followCharacterCamera(draft);
+            setStatusToast(
+              nextFollow
+                ? 'Kamera Ikuti Karakter AKTIF: menggeser karakter akan memindahkan kamera!'
+                : 'Kamera Bebas (Diam): geser karakter tanpa menggerakkan kamera.'
+            );
+          }}
+          className={`pixel-btn px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+            cameraFollowChar ? 'bg-[#38BDF8] text-white' : 'bg-white text-[#3B2F4A]'
+          }`}
+          title="Jika aktif, kamera mengikuti perpindahan karakter utama"
+        >
+          <Video className="w-3.5 h-3.5" />
+          {cameraFollowChar ? 'IKUT KIRA' : 'CAM DIAM'}
+        </button>
+        <button
+          onClick={() => {
+            soundFX.interact();
+            const nextSpace = !draft.unlimitedSpace;
+            setDraft((prev) => ({
+              ...prev,
+              unlimitedSpace: nextSpace,
+              unlimitedWorld: nextSpace ? true : prev.unlimitedWorld,
+              worldWidth: nextSpace
+                ? Math.max(prev.worldWidth, cameraX + VIEWPORT_W + 480)
+                : prev.worldWidth,
+            }));
+            setStatusToast(
+              nextSpace
+                ? 'UNLIMITED SPACE 360° AKTIF! Bebas bangun & pindahkan karakter ke atas, bawah, kiri, kanan tanpa batas!'
+                : 'Mode Unlimited Space 360° dimatikan.'
+            );
+          }}
+          className={`pixel-btn px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+            draft.unlimitedSpace
+              ? 'bg-[#7E22CE] text-white'
+              : 'bg-white text-[#3B2F4A]'
+          }`}
+          title="Aktifkan ruang 360° tanpa batas langit/bawah/kiri/kanan"
+        >
+          <InfinityIcon className="w-3.5 h-3.5" />
+          {draft.unlimitedSpace ? 'SPACE ∞ ON' : 'SPACE ∞'}
         </button>
       </div>
 
       {/* Bottom Studio Dock */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left: 4 Studio Tabs */}
+        {/* Left: Studio Tabs */}
         <div className="lg:col-span-8 pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3">
           <div className="flex flex-wrap gap-1.5 border-b-2 border-[#EFE7F6] pb-2.5">
             <button
@@ -2784,6 +3127,14 @@ export function EnvironmentEditor({
               }`}
             >
               <Plus className="w-3.5 h-3.5" /> BENDA & ITEM
+            </button>
+            <button
+              onClick={() => setStudioTab('layers')}
+              className={`px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap ${
+                studioTab === 'layers' ? 'bg-[#7E22CE] text-white' : 'bg-[#F4EFF9] text-[#5C4B6E]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" /> LAYER & GRUP ({orderedList.length})
             </button>
             <button
               onClick={() => setStudioTab('theme')}
@@ -2857,6 +3208,202 @@ export function EnvironmentEditor({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {studioTab === 'layers' && (
+            <div className="space-y-3 text-xs">
+              {activeGroupIds.length > 0 && (
+                <div className="bg-[#FAF5FF] border-2 border-[#7E22CE]/25 rounded-xl p-2.5 space-y-2">
+                  <p className="font-pixel text-[10px] text-[#7E22CE]">
+                    GRUP OBJEK AKTIF ({activeGroupIds.length})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeGroupIds.map((gid, gi) => {
+                      const members = getGroupMembers(draft, gid);
+                      return (
+                        <div
+                          key={gid}
+                          className="flex items-center gap-1 bg-white border border-[#7E22CE]/40 rounded-xl px-2 py-1"
+                        >
+                          <button
+                            onClick={() => {
+                              soundFX.interact();
+                              setSelectedItems(members);
+                              if (members[0]) jumpCameraToSelection(members[0]);
+                            }}
+                            className="font-bold text-[#3B2F4A] hover:underline whitespace-nowrap"
+                          >
+                            Grup #{gi + 1} ({members.length})
+                          </button>
+                          <button
+                            onClick={() => {
+                              const clip = copyEntitiesToClipboard(draft, members);
+                              if (clip) {
+                                soundFX.interact();
+                                setObjectClipboard(clip);
+                                setSelectedItems(members);
+                                setStatusToast(`Grup #${gi + 1} (${members.length} objek) disalin!`);
+                              }
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-[#DDF2FD] text-[10px] font-bold"
+                            title="Salin Grup"
+                          >
+                            Salin
+                          </button>
+                          <button
+                            onClick={() => {
+                              soundFX.interact();
+                              setDraft((p) => setEntitiesGroup(p, members, undefined));
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-[#FFE4EC] text-[#DC2626] text-[10px] font-bold"
+                            title="Pisah Grup"
+                          >
+                            Pisah
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { id: 'all', label: 'Semua' },
+                      { id: 'fg', label: 'Depan (FG)' },
+                      { id: 'mid', label: 'Tengah (MID)' },
+                      { id: 'bg', label: 'Belakang (BG)' },
+                      { id: 'grouped', label: 'Bergrup' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setLayerFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg font-bold whitespace-nowrap ${
+                        layerFilter === f.id
+                          ? 'bg-[#3B2F4A] text-white'
+                          : 'bg-[#F4EFF9] text-[#5C4B6E]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] font-semibold text-[#5C4B6E]">
+                  Urutan atas = tampil paling depan
+                </span>
+              </div>
+
+              <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                {orderedList
+                  .slice()
+                  .reverse()
+                  .filter((ent) => {
+                    if (layerFilter === 'grouped') return Boolean(ent.groupId);
+                    if (layerFilter === 'all') return true;
+                    return ent.layer === layerFilter;
+                  })
+                  .map((ent) => {
+                    const isSel = selectedKeySet.has(selectionKey(ent.sel));
+                    return (
+                      <div
+                        key={selectionKey(ent.sel)}
+                        onClick={(ev) => {
+                          soundFX.interact();
+                          if (ev.shiftKey) {
+                            const key = selectionKey(ent.sel);
+                            setSelectedItems((prev) =>
+                              prev.some((s) => selectionKey(s) === key)
+                                ? prev.filter((s) => selectionKey(s) !== key)
+                                : [...prev, ent.sel]
+                            );
+                          } else {
+                            setSelectedItems(
+                              ev.altKey ? [ent.sel] : expandSelectionWithGroups(draft, [ent.sel])
+                            );
+                          }
+                        }}
+                        className={`flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border-2 cursor-pointer transition-colors ${
+                          isSel
+                            ? 'bg-[#FEF3C7] border-[#3B2F4A]'
+                            : 'bg-white border-[#E2E8F0] hover:bg-[#FFF9F0]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] flex items-center justify-center shrink-0 overflow-hidden">
+                            {SPRITE_MAP[ent.spriteId] && (
+                              <PixelSpritePreview sprite={SPRITE_MAP[ent.spriteId]} scale={1} animate={false} />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#3B2F4A] truncate max-w-[160px]">{ent.label}</p>
+                            <p className="text-[10px] text-[#64748B]">
+                              X:{Math.round(ent.x)} Y:{Math.round(ent.y)} · Z:{ent.zIndex}
+                              {ent.groupId ? ' · Bergrup' : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div
+                          className="flex items-center gap-1 flex-wrap"
+                          onClick={(ev) => ev.stopPropagation()}
+                        >
+                          {(['bg', 'mid', 'fg'] as ObjectLayer[]).map((ly) => (
+                            <button
+                              key={ly}
+                              onClick={() => setDraft((p) => setEntitiesLayer(p, [ent.sel], ly))}
+                              className={`px-1.5 py-0.5 rounded font-pixel text-[9px] border ${
+                                ent.layer === ly
+                                  ? 'bg-[#7E22CE] text-white border-[#7E22CE]'
+                                  : 'bg-[#F8FAFC] text-[#475569] border-[#CBD5E1]'
+                              }`}
+                            >
+                              {ly.toUpperCase()}
+                            </button>
+                          ))}
+                          <button
+                            onClick={() => setDraft((p) => reorderEntitiesZ(p, [ent.sel], 'forward'))}
+                            className="p-1 rounded bg-[#F3EDF7] border border-[#CBD5E1]"
+                            title="Majukan"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() => setDraft((p) => reorderEntitiesZ(p, [ent.sel], 'backward'))}
+                            className="p-1 rounded bg-[#F3EDF7] border border-[#CBD5E1]"
+                            title="Mundurkan"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              setSelectedItems([ent.sel]);
+                              jumpCameraToSelection(ent.sel);
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-[#DDF2FD] border border-[#3B2F4A]/30 text-[10px] font-bold"
+                          >
+                            Lihat
+                          </button>
+                          <button
+                            onClick={() => deleteSelection(ent.sel)}
+                            className="p-1 rounded bg-[#FFE4EC] text-[#DC2626]"
+                            title="Hapus"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                {orderedList.length === 0 && (
+                  <p className="text-center text-[#5C4B6E] py-6">
+                    Belum ada objek di kanvas. Tambahkan objek dari tab BENDA & ITEM!
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -2996,26 +3543,74 @@ export function EnvironmentEditor({
                   />
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label className="font-pixel text-[10px] text-[#49639E] block mb-1">
-                    PANJANG DUNIA ({draft.worldWidth}px)
-                  </label>
-                  <input
-                    type="range"
-                    min={1400}
-                    max={6000}
-                    step={100}
-                    value={draft.worldWidth}
-                    onChange={(e) => {
-                      const nextW = Number(e.target.value);
-                      setDraft((prev) => ({
-                        ...prev,
-                        worldWidth: nextW,
-                        goalX: Math.min(prev.goalX, nextW - 80),
-                      }));
-                    }}
-                    className="w-full accent-[#7DD3FC]"
-                  />
+                <div className="sm:col-span-2 space-y-1.5 bg-[#F0FDF4] border-2 border-[#16A34A]/25 rounded-xl p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-pixel text-[10px] text-[#0F766E]">
+                      PANJANG DUNIA ({draft.unlimitedWorld ? `∞ ${draft.worldWidth}px+` : `${draft.worldWidth}px`})
+                    </label>
+                    <label className="flex items-center gap-1.5 text-xs font-bold cursor-pointer text-[#0F766E]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.unlimitedWorld)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setDraft((prev) => ({
+                            ...prev,
+                            unlimitedWorld: checked,
+                            worldWidth: checked
+                              ? Math.max(prev.worldWidth, cameraX + VIEWPORT_W + 480)
+                              : prev.worldWidth,
+                          }));
+                        }}
+                        className="w-4 h-4 accent-[#0F766E]"
+                      />
+                      <span>Mode Unlimited (Tanpa Batas)</span>
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={1200}
+                      max={Math.max(12000, draft.worldWidth + 2400)}
+                      step={120}
+                      value={draft.worldWidth}
+                      onChange={(e) => {
+                        const nextW = Number(e.target.value);
+                        setDraft((prev) => ({
+                          ...prev,
+                          worldWidth: nextW,
+                          goalX: prev.unlimitedWorld ? prev.goalX : Math.min(prev.goalX, nextW - 80),
+                        }));
+                      }}
+                      className="flex-1 accent-[#0F766E]"
+                    />
+                    <input
+                      type="number"
+                      min={1200}
+                      step={240}
+                      value={draft.worldWidth}
+                      onChange={(e) => {
+                        const v = Math.max(1200, Number(e.target.value) || 1200);
+                        setDraft((prev) => ({
+                          ...prev,
+                          worldWidth: v,
+                          goalX: prev.unlimitedWorld ? prev.goalX : Math.min(prev.goalX, v - 80),
+                        }));
+                      }}
+                      className="w-24 px-2 py-1 rounded-lg border-2 border-[#3B2F4A]/40 bg-white text-xs font-bold"
+                    />
+                    <button
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          worldWidth: prev.worldWidth + 2400,
+                        }))
+                      }
+                      className="px-2 py-1 rounded-lg bg-[#CCFBF1] border border-[#0F766E] font-pixel text-[9px] whitespace-nowrap"
+                    >
+                      +2400px
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -3045,6 +3640,37 @@ export function EnvironmentEditor({
                     className="w-4 h-4 accent-[#16A34A]"
                   />
                   <span>Aktifkan Grid Lantai 48×48 (Jurang & Platform Mario)</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer text-[#7E22CE]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.unlimitedSpace)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setDraft((prev) => ({
+                        ...prev,
+                        unlimitedSpace: checked,
+                        unlimitedWorld: checked ? true : prev.unlimitedWorld,
+                      }));
+                    }}
+                    className="w-4 h-4 accent-[#7E22CE]"
+                  />
+                  <span>Ruang Unlimited 360° (Bebas Atas/Bawah/Kiri/Kanan)</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer text-[#0369A1]">
+                  <input
+                    type="checkbox"
+                    checked={draft.cameraFollow ?? true}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setCameraFollowChar(checked);
+                      setDraft((prev) => ({ ...prev, cameraFollow: checked }));
+                    }}
+                    className="w-4 h-4 accent-[#0369A1]"
+                  />
+                  <span>Kamera Ikuti Karakter Saat Bergerak</span>
                 </label>
               </div>
             </div>
@@ -3466,66 +4092,251 @@ export function EnvironmentEditor({
           )}
         </div>
 
-        {/* Right: Selected Object Property Inspector */}
+        {/* Right: Selected Object / Multi-Select & Group Inspector */}
         <div className="lg:col-span-4 pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3">
           <div className="flex items-center justify-between border-b-2 border-[#EFE7F6] pb-2">
-            <h3 className="font-pixel text-xs text-[#FF6B8B]">ATUR OBJEK TERPILIH</h3>
-            {selection && selection.kind !== 'spawn' && selection.kind !== 'goal' && (
-              <div className="flex items-center gap-1">
-                {selection.kind !== 'water' && (
+            <h3 className="font-pixel text-xs text-[#FF6B8B]">
+              {selectedItems.length > 1
+                ? `${selectedItems.length} OBJEK TERPILIH`
+                : 'ATUR OBJEK TERPILIH'}
+            </h3>
+            {selectedItems.length > 0 &&
+              !(selectedItems.length === 1 && (selectedItems[0].kind === 'spawn' || selectedItems[0].kind === 'goal')) && (
+                <div className="flex items-center gap-1">
+                  {selectedSelectable.length > 0 && (
+                    <>
+                      <button
+                        onClick={copySelectedObjects}
+                        className="px-2 py-1 rounded-lg border border-[#3B2F4A] bg-[#DCFCE7] font-pixel text-[9px]"
+                        title="Salin (Ctrl+C)"
+                      >
+                        SALIN
+                      </button>
+                      <button
+                        onClick={duplicateSelected}
+                        className="p-1.5 rounded-lg border border-[#3B2F4A] bg-[#DDF2FD]"
+                        title="Duplikat (Ctrl+D)"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
                   <button
-                    onClick={duplicateSelected}
-                    className="p-1.5 rounded-lg border border-[#3B2F4A] bg-[#DDF2FD]"
-                    title="Duplikat Objek"
+                    onClick={() => deleteSelection()}
+                    className="p-1.5 rounded-lg border border-[#3B2F4A] bg-[#FFE4EC] text-[#DC2626]"
+                    title="Hapus Objek"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                )}
-                <button
-                  onClick={() => deleteSelection(selection)}
-                  className="p-1.5 rounded-lg border border-[#3B2F4A] bg-[#FFE4EC] text-[#DC2626]"
-                  title="Hapus Objek"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+                </div>
+              )}
           </div>
 
-          {!selection && (
-            <p className="text-xs text-[#5C4B6E] font-medium py-6 text-center">
-              Klik objek di kanvas untuk mengubah ukuran piksel (1x–6x), menggeser, atau mengatur portal, hewan, boss & misi!
+          {selectedItems.length === 0 && (
+            <p className="text-xs text-[#5C4B6E] font-medium py-5 text-center leading-relaxed">
+              Klik objek untuk mengatur ukuran, posisi, dan layer (BG/MID/FG). Seret kotak di kanvas atau tahan Shift+Klik untuk memilih banyak objek, menggrupkan, dan salin-tempel cepat!
             </p>
           )}
 
+          {selectedItems.length > 1 && (
+            <div className="space-y-3 text-xs">
+              {selectedSelectable.length > 0 &&
+                renderLayerGroupBox(
+                  selectedSelectable,
+                  selectedEntityInfos.every((e) => e.layer === selectedEntityInfos[0]?.layer)
+                    ? selectedEntityInfos[0]?.layer
+                    : undefined
+                )}
+
+              <div className="bg-[#EEF8FF] border-2 border-[#3B2F4A]/25 rounded-xl p-2.5 space-y-1.5">
+                <span className="font-pixel text-[10px] text-[#49639E] block">GESER HALUS SEMUA</span>
+                <div className="grid grid-cols-4 gap-1">
+                  <button
+                    onClick={() => nudgeSelection(selectedItems, -12, 0)}
+                    className="py-1 rounded bg-white border border-[#3B2F4A]/40 font-bold"
+                  >
+                    ← 12
+                  </button>
+                  <button
+                    onClick={() => nudgeSelection(selectedItems, 12, 0)}
+                    className="py-1 rounded bg-white border border-[#3B2F4A]/40 font-bold"
+                  >
+                    12 →
+                  </button>
+                  <button
+                    onClick={() => nudgeSelection(selectedItems, 0, -12)}
+                    className="py-1 rounded bg-white border border-[#3B2F4A]/40 font-bold"
+                  >
+                    ↑ 12
+                  </button>
+                  <button
+                    onClick={() => nudgeSelection(selectedItems, 0, 12)}
+                    className="py-1 rounded bg-white border border-[#3B2F4A]/40 font-bold"
+                  >
+                    ↓ 12
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={copySelectedObjects}
+                  className="pixel-btn bg-[#DDF2FD] py-1.5 rounded-xl font-pixel text-[10px]"
+                >
+                  SALIN ({selectedSelectable.length})
+                </button>
+                <button
+                  onClick={duplicateSelected}
+                  className="pixel-btn bg-[#FEF3C7] py-1.5 rounded-xl font-pixel text-[10px]"
+                >
+                  DUPLIKAT
+                </button>
+              </div>
+            </div>
+          )}
+
           {selection?.kind === 'spawn' && (
-            <div className="space-y-2">
+            <div className="space-y-2.5 text-xs">
               <p className="font-display font-bold text-sm">Titik Awal ({kiraNameInput})</p>
-              <label className="text-xs font-bold block">Posisi X: {draft.spawnX}px</label>
+              <label className="font-bold block">Posisi X: {draft.spawnX}px</label>
               <input
                 type="range"
-                min={20}
-                max={draft.worldWidth - 120}
+                min={draft.unlimitedSpace ? Math.min(-2400, draft.spawnX - 600) : 20}
+                max={Math.max(draft.worldWidth - 120, draft.spawnX + 600)}
                 value={draft.spawnX}
-                onChange={(e) => setDraft((p) => ({ ...p, spawnX: Number(e.target.value) }))}
+                onChange={(e) => {
+                  const nx = draft.unlimitedSpace
+                    ? Number(e.target.value)
+                    : Math.max(20, Number(e.target.value));
+                  const nextDraft = {
+                    ...draft,
+                    spawnX: nx,
+                    worldWidth: ensureUnlimitedWidth(draft, nx + 160),
+                  };
+                  setDraft(nextDraft);
+                  if (cameraFollowChar) followCharacterCamera(nextDraft);
+                }}
                 className="w-full accent-[#38BDF8]"
               />
+              <input
+                type="number"
+                value={draft.spawnX}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  if (!Number.isFinite(raw)) return;
+                  const nx = draft.unlimitedSpace ? raw : Math.max(20, raw);
+                  const clampedX =
+                    draft.unlimitedSpace || draft.unlimitedWorld
+                      ? nx
+                      : Math.min(draft.worldWidth - 120, nx);
+                  const nextDraft = {
+                    ...draft,
+                    spawnX: clampedX,
+                    worldWidth: ensureUnlimitedWidth(draft, clampedX + 160),
+                  };
+                  setDraft(nextDraft);
+                  if (cameraFollowChar) followCharacterCamera(nextDraft);
+                }}
+                className="w-full px-2.5 py-1 rounded-lg border-2 border-[#3B2F4A] bg-white font-bold"
+              />
+
+              <label className="font-bold block pt-1">
+                Posisi Y:{' '}
+                {typeof draft.spawnY === 'number'
+                  ? `${draft.spawnY}px`
+                  : `${findSafeSurfaceY(draft, draft.spawnX, 66)}px (Auto Lantai)`}
+              </label>
+              <input
+                type="range"
+                min={Math.min(-1800, (draft.spawnY ?? findSafeSurfaceY(draft, draft.spawnX, 66)) - 400)}
+                max={
+                  draft.unlimitedSpace
+                    ? Math.max(1200, (draft.spawnY ?? GROUND_Y) + 400)
+                    : VIEWPORT_H - 40
+                }
+                value={draft.spawnY ?? findSafeSurfaceY(draft, draft.spawnX, 66)}
+                onChange={(e) => {
+                  const ny = Number(e.target.value);
+                  const nextDraft = { ...draft, spawnY: ny };
+                  setDraft(nextDraft);
+                  if (cameraFollowChar) followCharacterCamera(nextDraft);
+                }}
+                className="w-full accent-[#7E22CE]"
+              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  value={draft.spawnY ?? findSafeSurfaceY(draft, draft.spawnX, 66)}
+                  onChange={(e) => {
+                    const raw = Number(e.target.value);
+                    if (!Number.isFinite(raw)) return;
+                    const ny = draft.unlimitedSpace ? raw : Math.min(VIEWPORT_H - 40, raw);
+                    const nextDraft = { ...draft, spawnY: ny };
+                    setDraft(nextDraft);
+                    if (cameraFollowChar) followCharacterCamera(nextDraft);
+                  }}
+                  className="flex-1 px-2.5 py-1 rounded-lg border-2 border-[#3B2F4A] bg-white font-bold"
+                />
+                <button
+                  onClick={() => {
+                    const nextDraft = { ...draft, spawnY: undefined };
+                    setDraft(nextDraft);
+                    if (cameraFollowChar) followCharacterCamera(nextDraft);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border-2 border-[#3B2F4A] bg-[#DCFCE7] font-bold text-[10px] whitespace-nowrap"
+                >
+                  Auto Lantai
+                </button>
+              </div>
+              <p className="text-[11px] text-[#5C4B6E]">
+                Seret Kira langsung di kanvas atau ubah X/Y di sini untuk memindahkannya ke mana saja!
+              </p>
             </div>
           )}
 
           {selection?.kind === 'goal' && (
-            <div className="space-y-2">
+            <div className="space-y-2 text-xs">
               <p className="font-display font-bold text-sm">Tiang Bendera Finish</p>
-              <label className="text-xs font-bold block">Posisi X: {draft.goalX}px</label>
+              <label className="font-bold block">Posisi X: {draft.goalX}px</label>
               <input
                 type="range"
                 min={120}
-                max={draft.worldWidth - 64}
+                max={Math.max(draft.worldWidth - 64, draft.goalX + 240)}
                 value={draft.goalX}
-                onChange={(e) => setDraft((p) => ({ ...p, goalX: Number(e.target.value) }))}
+                onChange={(e) => {
+                  const nx = Math.max(120, Number(e.target.value));
+                  setDraft((p) => ({
+                    ...p,
+                    goalX: nx,
+                    worldWidth: ensureUnlimitedWidth(p, nx + 120),
+                  }));
+                }}
                 className="w-full accent-[#F59E0B]"
               />
+              <input
+                type="number"
+                min={120}
+                value={draft.goalX}
+                onChange={(e) => {
+                  const nx = Math.max(120, Number(e.target.value) || 120);
+                  setDraft((p) => ({
+                    ...p,
+                    goalX: p.unlimitedWorld ? nx : Math.min(p.worldWidth - 64, nx),
+                    worldWidth: ensureUnlimitedWidth(p, nx + 120),
+                  }));
+                }}
+                className="w-full px-2.5 py-1 rounded-lg border-2 border-[#3B2F4A] bg-white font-bold"
+              />
             </div>
+          )}
+
+          {singleEntityInfo && selection && (
+            renderLayerGroupBox(
+              [selection],
+              singleEntityInfo.layer,
+              singleEntityInfo.zIndex,
+              singleEntityInfo.groupId
+            )
           )}
 
           {selectedProp && (
@@ -3851,7 +4662,9 @@ export function EnvironmentEditor({
                             ? {
                                 ...en,
                                 minX: Math.max(10, en.x - half),
-                                maxX: Math.min(p.worldWidth - 40, en.x + half),
+                                maxX: p.unlimitedWorld
+                                  ? en.x + half
+                                  : Math.min(p.worldWidth - 40, en.x + half),
                               }
                             : en
                         ),
@@ -4139,19 +4952,19 @@ export function EnvironmentEditor({
                 <input
                   type="range"
                   min={20}
-                  max={draft.worldWidth - 80}
+                  max={Math.max(draft.worldWidth - 80, selectedMovingPlatform.endX + 400)}
                   step={10}
                   value={selectedMovingPlatform.endX}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextEndX = Number(e.target.value);
                     setDraft((p) => ({
                       ...p,
+                      worldWidth: ensureUnlimitedWidth(p, nextEndX + 120),
                       movingPlatforms: (p.movingPlatforms || []).map((mp) =>
-                        mp.id === selectedMovingPlatform.id
-                          ? { ...mp, endX: Number(e.target.value) }
-                          : mp
+                        mp.id === selectedMovingPlatform.id ? { ...mp, endX: nextEndX } : mp
                       ),
-                    }))
-                  }
+                    }));
+                  }}
                   className="w-full mt-1 accent-[#38BDF8]"
                 />
               </label>
@@ -4583,9 +5396,24 @@ export function EnvironmentEditor({
               </div>
             </div>
 
+            <label className="flex items-center gap-2.5 p-3 rounded-2xl border-2 border-[#3B2F4A]/25 bg-[#F8FAFC] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newWorldEmptyFloor}
+                onChange={(e) => setNewWorldEmptyFloor(e.target.checked)}
+                className="w-4 h-4 accent-[#3B2F4A]"
+              />
+              <span className="text-xs font-bold text-[#3B2F4A]">
+                Mulai Full Canvas tanpa lantai (0 blok lantai — bangun dari nol)
+              </span>
+            </label>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
-                onClick={() => setShowCreateWorldModal(false)}
+                onClick={() => {
+                  setShowCreateWorldModal(false);
+                  setNewWorldEmptyFloor(false);
+                }}
                 className="pixel-btn bg-[#F3EDF7] px-4 py-2.5 rounded-xl font-pixel text-xs"
               >
                 BATAL

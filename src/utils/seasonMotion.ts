@@ -6,6 +6,7 @@ import {
   LevelConfig,
   PIXEL_SCALE,
   TILE_GRID_SIZE,
+  VIEWPORT_H,
   VIEWPORT_W,
   getTerrainTileSpriteId,
 } from '../game/levels';
@@ -21,6 +22,8 @@ const SEASON_ADAPTED_IDS = new Set([
   'kelas_tanaman',
   'tile_tanah_rumput',
   'tile_forest',
+  'platform_rumput',
+  'platform_rumput_gerak',
 ]);
 
 const FOLIAGE_SWAY_IDS = new Set([
@@ -109,34 +112,48 @@ export function drawTerrainGrid(
   level: LevelConfig,
   cameraX: number,
   time: number,
-  seasonId: SeasonId = 'semi'
+  seasonId: SeasonId = 'semi',
+  cameraY = 0
 ): void {
   const tiles = level.terrainTiles || [];
   const minGx = Math.floor(cameraX / TILE_GRID_SIZE) - 1;
   const maxGx = Math.ceil((cameraX + VIEWPORT_W) / TILE_GRID_SIZE) + 1;
+  const minGy = Math.floor(cameraY / TILE_GRID_SIZE) - 1;
+  const maxGy = Math.ceil((cameraY + VIEWPORT_H) / TILE_GRID_SIZE) + 1;
 
   for (let i = 0; i < tiles.length; i++) {
     const t = tiles[i];
-    if (t.gx < minGx || t.gx > maxGx) continue;
+    if (t.gx < minGx || t.gx > maxGx || t.gy < minGy || t.gy > maxGy) continue;
 
     const screenX = Math.round(t.gx * TILE_GRID_SIZE - cameraX);
-    const screenY = Math.round(t.gy * TILE_GRID_SIZE);
+    const screenY = Math.round(t.gy * TILE_GRID_SIZE - cameraY);
 
-    if (t.tileType === 'waterfall') {
-      const spr = SPRITE_MAP.tile_waterfall;
+    if (t.tileType === 'waterfall' || t.tileType === 'water' || t.tileType === 'fire') {
+      const sprId = getTerrainTileSpriteId(t.tileType);
+      const spr = SPRITE_MAP[sprId];
       if (spr) {
-        const frame = Math.floor(time * 7 + t.gx) % spr.frames.length;
+        const frame = Math.floor(time * (t.tileType === 'fire' ? 8 : 6) + t.gx) % spr.frames.length;
         const c = renderSpriteToCanvas(spr, frame, PIXEL_SCALE, seasonId, false);
         ctx.drawImage(c, screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
       } else {
-        ctx.fillStyle = '#38BDF8';
+        ctx.fillStyle = t.tileType === 'fire' ? '#F97316' : '#38BDF8';
         ctx.fillRect(screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
       }
-      // Living foam shimmer highlight
-      const shimmerOffset = Math.round(((time * 36 + t.gy * 17) % (TILE_GRID_SIZE - 8)));
-      ctx.fillStyle = 'rgba(255,255,255,0.48)';
-      ctx.fillRect(screenX + 8, screenY + shimmerOffset, 8, 5);
-      ctx.fillRect(screenX + 28, screenY + ((shimmerOffset + 22) % (TILE_GRID_SIZE - 6)), 10, 4);
+      if (t.tileType === 'waterfall') {
+        const shimmerOffset = Math.round((time * 36 + t.gy * 17) % (TILE_GRID_SIZE - 8));
+        ctx.fillStyle = 'rgba(255,255,255,0.48)';
+        ctx.fillRect(screenX + 8, screenY + shimmerOffset, 8, 5);
+        ctx.fillRect(screenX + 28, screenY + ((shimmerOffset + 22) % (TILE_GRID_SIZE - 6)), 10, 4);
+      } else if (t.tileType === 'water') {
+        const waveX = Math.round(Math.sin(time * 3 + t.gx) * 4);
+        ctx.fillStyle = 'rgba(224,242,254,0.6)';
+        ctx.fillRect(screenX + 6 + waveX, screenY + 3, 14, 3);
+      } else if (t.tileType === 'fire') {
+        const sparkY = Math.round((time * 28 + t.gx * 13) % 14);
+        ctx.fillStyle = 'rgba(253,224,71,0.75)';
+        ctx.fillRect(screenX + 10, screenY + 14 - sparkY, 4, 4);
+        ctx.fillRect(screenX + 32, screenY + 18 - sparkY, 4, 4);
+      }
       continue;
     }
 
@@ -164,7 +181,7 @@ export function buildSolidTerrainSet(level: LevelConfig): Set<string> {
   const set = new Set<string>();
   if (!level.customTerrain) return set;
   for (const tile of level.terrainTiles || []) {
-    if (tile.tileType === 'waterfall') continue;
+    if (tile.tileType === 'waterfall' || tile.tileType === 'water' || tile.tileType === 'fire') continue;
     set.add(`${tile.gx},${tile.gy}`);
   }
   return set;
@@ -176,7 +193,7 @@ export function findSafeSurfaceY(level: LevelConfig, worldX: number, entityHeigh
   }
   const gx = Math.floor(worldX / TILE_GRID_SIZE);
   const colTiles = (level.terrainTiles || [])
-    .filter((t) => t.gx === gx && t.tileType !== 'waterfall')
+    .filter((t) => t.gx === gx && t.tileType !== 'waterfall' && t.tileType !== 'water' && t.tileType !== 'fire')
     .sort((a, b) => a.gy - b.gy);
   if (colTiles.length > 0) {
     return colTiles[0].gy * TILE_GRID_SIZE - entityHeight;
