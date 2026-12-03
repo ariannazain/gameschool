@@ -1,4 +1,6 @@
 import { StageId } from './levels';
+import { SeasonId } from '../assets/pixelPalette';
+export type { SeasonId };
 
 export type SkillId =
   | 'double_jump'
@@ -141,8 +143,34 @@ export interface SkillNodeDef {
   requiredLevel: number;
   requiredMeditationLevel?: number;
   costSp: number;
+  cooldownSec: number;
   requires?: SkillId[];
   color: string;
+}
+
+export interface CustomNpcOverride {
+  name?: string;
+  role?: string;
+  greetings?: string[];
+  chatTopics?: Array<{ label: string; reply: string }>;
+}
+
+export interface MissionCardItem {
+  id: string;
+  label: string;
+  emoji: string;
+  category: 'PRIVATE' | 'PUBLIC' | 'TOKEN' | 'TRAP' | 'SAFE' | 'BAD_WORD';
+  hint: string;
+  goodWord?: string;
+}
+
+export interface CustomStageMissionData {
+  title?: string;
+  objective?: string;
+  targetName?: string;
+  rewardExp?: number;
+  rewardStars?: number;
+  cards?: MissionCardItem[];
 }
 
 export interface MakeupDef {
@@ -214,7 +242,126 @@ export interface PlayerRpgState {
   discoveredSecrets: string[];
   inventory: Record<ConsumableId, number>;
   totalStars: number;
+  bossTrophies?: string[];
+  bestSurvivalSec?: number;
+  customKiraName?: string;
+  customMochiName?: string;
+  customNpcs?: Record<string, CustomNpcOverride>;
+  customMainQuests?: Partial<Record<StageId, CustomStageMissionData>>;
+  customSideQuests?: Record<string, Partial<SideQuestDef>>;
 }
+
+export interface SeasonDef {
+  id: SeasonId;
+  name: string;
+  shortLabel: string;
+  desc: string;
+  particleColors: string[];
+  speedMult: number;
+  danceMult: number;
+  meditationMult: number;
+  starMult: number;
+  badgeBg: string;
+}
+
+export const SEASON_ORDER: SeasonId[] = ['semi', 'panas', 'gugur', 'hujan'];
+
+export const SEASON_DATA: Record<SeasonId, SeasonDef> = {
+  semi: {
+    id: 'semi',
+    name: 'Musim Semi Sakura',
+    shortLabel: 'Semi',
+    desc: 'Kelopak sakura bermekaran lembut · +10% Kecepatan Langkah',
+    particleColors: ['#FF9EB5', '#FBCFE8', '#86EFAC'],
+    speedMult: 1.1,
+    danceMult: 1.0,
+    meditationMult: 1.05,
+    starMult: 1.0,
+    badgeBg: '#FCE7F3',
+  },
+  panas: {
+    id: 'panas',
+    name: 'Musim Panas Surya',
+    shortLabel: 'Panas',
+    desc: 'Sinar emas cerah & kupu-kupu · +15% Bintang Koleksi',
+    particleColors: ['#FDE047', '#FEF08A', '#4ADE80'],
+    speedMult: 1.0,
+    danceMult: 1.1,
+    meditationMult: 1.0,
+    starMult: 1.15,
+    badgeBg: '#FEF3C7',
+  },
+  gugur: {
+    id: 'gugur',
+    name: 'Musim Gugur Kencana',
+    shortLabel: 'Gugur',
+    desc: 'Dedaunan jingga berguguran syahdu · +20% Daya Tarian',
+    particleColors: ['#FDBA74', '#FB923C', '#FB7185'],
+    speedMult: 1.0,
+    danceMult: 1.2,
+    meditationMult: 1.0,
+    starMult: 1.05,
+    badgeBg: '#FFEDD5',
+  },
+  hujan: {
+    id: 'hujan',
+    name: 'Musim Hujan Tirta',
+    shortLabel: 'Hujan',
+    desc: 'Gerimis sejuk membasuh hutan · +20% EXP Meditasi',
+    particleColors: ['#93C5FD', '#7DD3FC', '#5EEAD4'],
+    speedMult: 0.96,
+    danceMult: 1.0,
+    meditationMult: 1.2,
+    starMult: 1.05,
+    badgeBg: '#E0F2FE',
+  },
+};
+
+export interface BossTrophyDef {
+  id: string;
+  name: string;
+  spriteId: string;
+  bossName: string;
+  bonusDesc: string;
+}
+
+export const BOSS_TROPHIES: BossTrophyDef[] = [
+  {
+    id: 'mahkota_obsidian',
+    name: 'Mahkota Obsidian',
+    spriteId: 'trophy_mahkota_obsidian',
+    bossName: 'Boss Raja Obsidian',
+    bonusDesc: '+25% Daya Serang Tarian',
+  },
+  {
+    id: 'permata_gurun',
+    name: 'Permata Pasir Emas',
+    spriteId: 'trophy_permata_gurun',
+    bossName: 'Boss Naga Pasir Emas',
+    bonusDesc: '+15% Kecepatan Gerak',
+  },
+  {
+    id: 'kristal_rimba',
+    name: 'Kristal Rimba Abadi',
+    spriteId: 'trophy_kristal_rimba',
+    bossName: 'Boss Ratu Rimba',
+    bonusDesc: '+25% EXP Meditasi',
+  },
+  {
+    id: 'mahkota_glitch',
+    name: 'Mahkota Glitch Emas',
+    spriteId: 'trophy_mahkota_glitch',
+    bossName: 'Boss Raja Glitch',
+    bonusDesc: '+15% Skor Bintang',
+  },
+  {
+    id: 'bros_ratu',
+    name: 'Bros Bintang Ratu',
+    spriteId: 'trophy_bros_ratu',
+    bossName: 'Boss Ratu Spam',
+    bonusDesc: '+15% Kecepatan Kombo',
+  },
+];
 
 export const EXP_PER_LEVEL = [0, 100, 220, 360, 540, 760, 1020];
 
@@ -325,6 +472,48 @@ export const SIDE_QUESTS: SideQuestDef[] = [
     rewardExp: 120,
     rewardStars: 100,
     rewardItem: { id: 'kantin_jus', qty: 1 },
+  },
+  {
+    id: 'sq-yuna-kelas',
+    stageId: 'kelas',
+    giverNpcId: 'npc_yuna',
+    giverName: 'Yuna Ketua Kelas',
+    title: 'Pojok Baca & Globe Kelas',
+    description: 'Periksa Globe Dunia Pastel dan Papan Prestasi Bintang di bagian kanan Ruang Kelas (2 benda).',
+    targetType: 'inspect',
+    targetKey: 'kelas-ekstra',
+    requiredCount: 2,
+    rewardExp: 90,
+    rewardStars: 85,
+    rewardItem: { id: 'kantin_bento', qty: 1 },
+  },
+  {
+    id: 'sq-sari-sehat',
+    stageId: 'lapangan',
+    giverNpcId: 'npc_perawat_sari',
+    giverName: 'Perawat Sari UKS',
+    title: 'Tertibkan Bot Spam Lapangan',
+    description: 'Lompati atau kalahkan dengan kombo tari 2 Bot Spam Mini yang berkeliaran di area olahraga lapangan.',
+    targetType: 'stomp',
+    targetKey: 'enemy_spam_bot',
+    requiredCount: 2,
+    rewardExp: 110,
+    rewardStars: 95,
+    rewardItem: { id: 'kantin_bento', qty: 1 },
+  },
+  {
+    id: 'sq-tama-lab',
+    stageId: 'lab',
+    giverNpcId: 'npc_pustakawan_tama',
+    giverName: 'Pak Tama Pustakawan',
+    title: 'Jelajah Inovasi Lab Timur',
+    description: 'Periksa Robot Edukasi Mini dan Printer 3D Pastel di sayap timur Lab Komputer (2 benda).',
+    targetType: 'inspect',
+    targetKey: 'lab-ekstra',
+    requiredCount: 2,
+    rewardExp: 135,
+    rewardStars: 120,
+    rewardItem: { id: 'perisai_jimat', qty: 1 },
   },
 ];
 
@@ -463,97 +652,188 @@ export const NPC_PROFILES: Record<string, NpcProfile> = {
       },
     ],
   },
+  npc_yuna: {
+    id: 'npc_yuna',
+    spriteId: 'npc_yuna',
+    name: 'Yuna',
+    role: 'Ketua Kelas 1-A',
+    greetings: [
+      'Hai Kira! Aku baru saja menata Globe Dunia dan Papan Prestasi di ujung ruang kelas.',
+      'Ruang kelas kita sekarang lebih luas sampai ke pojok perpustakaan timur lho!',
+    ],
+    chatTopics: [
+      {
+        label: 'Apa isi Papan Prestasi itu?',
+        reply: 'Di sana ada bintang penghargaan untuk anak-anak yang selalu menjaga sopan santun saat belajar online!',
+      },
+      {
+        label: 'Bagaimana cara kerja Globe Dunia?',
+        reply: 'Internet menghubungkan anak-anak di seluruh dunia, jadi kita harus selalu menjaga privasi di mana pun berada.',
+      },
+    ],
+    sideQuestId: 'sq-yuna-kelas',
+  },
+  npc_perawat_sari: {
+    id: 'npc_perawat_sari',
+    spriteId: 'npc_perawat_sari',
+    name: 'Perawat Sari',
+    role: 'Penjaga UKS SD Sakura',
+    greetings: [
+      'Halo Kira! Jangan lupa minum air putih dan istirahatkan matamu setelah bermain gadget ya.',
+      'Di lapangan bagian timur ada Trampolin Awan dan Air Mancur segar, tapi awas Bot Spam Mini!',
+    ],
+    chatTopics: [
+      {
+        label: 'Berapa lama waktu layar yang sehat?',
+        reply: 'Setelah 20–30 menit melihat layar, lihatlah pemandangan hijau atau bermeditasi selama 20 detik agar mata tetap sehat!',
+      },
+      {
+        label: 'Bot Spam Mini itu apa, Bu?',
+        reply: 'Robot kecil pengirim pesan berulang yang mengganggu. Lompati kepalanya untuk mematikannya!',
+      },
+    ],
+    sideQuestId: 'sq-sari-sehat',
+  },
+  npc_pustakawan_tama: {
+    id: 'npc_pustakawan_tama',
+    spriteId: 'npc_pustakawan_tama',
+    name: 'Pak Tama',
+    role: 'Pustakawan Sekolah Sakura',
+    greetings: [
+      'Selamat datang di pojok baca dan teknologi, Kira! Buku dan komputer bisa menjadi sahabat terbaik jika kita bijak.',
+      'Di bagian timur kantin & lab ada banyak alat baru yang bisa kamu periksa!',
+    ],
+    chatTopics: [
+      {
+        label: 'Bagaimana membedakan berita fakta dan hoaks?',
+        reply: 'Selalu cek apakah sumbernya tepercaya, tanyakan ke guru atau orang tua, dan jangan langsung percaya judul menghebohkan!',
+      },
+      {
+        label: 'Apakah Robot Edukasi & Printer 3D aman?',
+        reply: 'Aman sekali! Keduanya membantu murid belajar kreatif sambil tetap menghargai karya teman.',
+      },
+    ],
+    sideQuestId: 'sq-tama-lab',
+  },
+  char_pipo: {
+    id: 'char_pipo',
+    spriteId: 'char_pipo',
+    name: 'Pipo si Shiba',
+    role: 'Sahabat Bermain Mochi',
+    greetings: [
+      'Guk guk! Halo Kira dan Mochi! Aku suka berlari di samping Air Mancur dan melompat di Trampolin Awan!',
+    ],
+    chatTopics: [
+      {
+        label: 'Kamu mau main bersama Mochi?',
+        reply: 'Guk! Tentu! Jangan lupa pakai Gerakan Tari (F) atau Lompat di Trampolin untuk meraih bintang tinggi di udara!',
+      },
+      {
+        label: 'Apa pesan rahasia Pipo?',
+        reply: 'Kalau melihat pesan aneh atau kata kasar di layar, langsung panggil Ibu Guru atau Orang Tua ya! Guk!',
+      },
+    ],
+  },
 };
 
 export const SKILL_NODES: SkillNodeDef[] = [
   {
     id: 'double_jump',
     name: 'Lompat Ganda',
-    shortDesc: 'Kira bisa melompat 1 kali lagi di udara untuk meraih bintang tinggi!',
+    shortDesc: 'Kira bisa melompat 1 kali lagi di udara (isi ulang cepat 1.5 detik).',
     tier: 1,
     requiredLevel: 1,
     costSp: 1,
+    cooldownSec: 1.5,
     color: 'bg-[#7DD3FC]',
   },
   {
     id: 'swift_step',
     name: 'Langkah Gesit',
-    shortDesc: 'Kecepatan lari Kira bertambah +22% dengan jejak kilau pastel.',
+    shortDesc: 'Aktifkan lari kilat +45% selama 2.5 detik dengan jejak kilau pastel.',
     tier: 1,
     requiredLevel: 2,
     costSp: 1,
+    cooldownSec: 5,
     requires: ['double_jump'],
     color: 'bg-[#86EFAC]',
   },
   {
     id: 'meditasi_dalam',
     name: 'Meditasi Dalam',
-    shortDesc: 'Menyerap +50% EXP Meditasi lebih cepat & memulihkan ketenangan batin.',
+    shortDesc: 'Lepaskan aura tenang: +18 EXP Meditasi & perisai singkat.',
     tier: 1,
     requiredLevel: 1,
     requiredMeditationLevel: 2,
     costSp: 1,
+    cooldownSec: 8,
     color: 'bg-[#FBCFE8]',
   },
   {
     id: 'star_magnet',
     name: 'Magnet Bintang',
-    shortDesc: 'Bintang Siber di sekitar Kira otomatis tertarik mendekat!',
+    shortDesc: 'Tarik semua Bintang Siber di sekitar Kira selama 3.5 detik!',
     tier: 2,
     requiredLevel: 2,
     costSp: 1,
+    cooldownSec: 7,
     requires: ['double_jump'],
     color: 'bg-[#FDE047]',
   },
   {
     id: 'extra_heart',
     name: 'Perisai Hati (+1)',
-    shortDesc: 'Menambah batas nyawa maksimal Kira dari 3 menjadi 4 Hati!',
+    shortDesc: 'Maksimal 4 Hati & memulihkan 1 Hati saat ditekan atau siap!',
     tier: 2,
     requiredLevel: 3,
     costSp: 1,
+    cooldownSec: 18,
     requires: ['swift_step'],
     color: 'bg-[#FF9EB5]',
   },
   {
     id: 'tari_angin',
     name: 'Tari Angin Nusantara',
-    shortDesc: 'Memperpanjang jendela kombo tarian & melepas gelombang angin lebih jauh!',
+    shortDesc: 'Serangan tari melepas gelombang angin jarak jauh!',
     tier: 2,
     requiredLevel: 2,
     requiredMeditationLevel: 2,
     costSp: 1,
+    cooldownSec: 3,
     requires: ['meditasi_dalam'],
     color: 'bg-[#A7F3D0]',
   },
   {
     id: 'aura_stomp',
     name: 'Injak Super',
-    shortDesc: 'Mendapat +25 EXP ekstra setiap menjinakkan gangguan siber.',
+    shortDesc: 'Hentakan kejut menjinakkan musuh sekitar & memberi +25 EXP ekstra.',
     tier: 3,
     requiredLevel: 4,
     costSp: 2,
+    cooldownSec: 4,
     requires: ['star_magnet'],
     color: 'bg-[#D8B4FE]',
   },
   {
     id: 'gelombang_teratai',
     name: 'Gelombang Teratai',
-    shortDesc: 'Serangan Tari ke-3 memancarkan ledakan kelopak teratai yang memberi +10 EXP Meditasi!',
+    shortDesc: 'Ledakan kelopak teratai 360° yang memberi +12 EXP Meditasi!',
     tier: 3,
     requiredLevel: 3,
     requiredMeditationLevel: 3,
     costSp: 2,
+    cooldownSec: 6,
     requires: ['tari_angin'],
     color: 'bg-[#FDE68A]',
   },
   {
     id: 'sakura_glide',
     name: 'Sayap Sakura',
-    shortDesc: 'Tahan tombol Lompat di udara untuk melayang turun dengan lembut!',
+    shortDesc: 'Tahan Lompat di udara untuk melayang lembut (isi ulang 3 detik).',
     tier: 3,
     requiredLevel: 5,
     costSp: 2,
+    cooldownSec: 3,
     requires: ['extra_heart', 'aura_stomp'],
     color: 'bg-[#FDBA74]',
   },
@@ -866,7 +1146,7 @@ export const LOCAL_LEGENDS: LocalLegendDef[] = [
     title: 'Legenda Tarian Cahaya di Lab TIK',
     folkloreText:
       'Kak Sora menemukan catatan tua: ketika tarian kebaikan digelar di depan Stasiun Empati menuju ruang akhir, cahaya bintang legendaris akan muncul.',
-    secretClue: 'Berdiri di antara Stasiun Empati & Ibu Kira (x ≈ 1940), lalu lakukan TARI KOMBO (F).',
+    secretClue: 'Berdiri di Lorong Cahaya dekat Lentera Lab TIK (x ≈ 1940), lalu lakukan TARI KOMBO (F).',
     secretLocationLabel: 'Lorong Cahaya Lab TIK',
     secretX: 1940,
     requiredAction: 'dance',
@@ -928,21 +1208,106 @@ export const CONSUMABLE_ITEMS: Record<ConsumableId, ConsumableDef> = {
 
 export const STAGE_WAYPOINTS: FastTravelWaypoint[] = [
   { id: 'wp-kelas-awal', stageId: 'kelas', name: 'Pintu Kelas 1-A', x: 110 },
-  { id: 'wp-kelas-tengah', stageId: 'kelas', name: 'Rak Buku & Loker', x: 900 },
-  { id: 'wp-kelas-misi', stageId: 'kelas', name: 'Meja Guru (Kotak Rahasia)', x: 1680 },
+  { id: 'wp-kelas-tengah', stageId: 'kelas', name: 'Rak Buku & Loker', x: 1380 },
+  { id: 'wp-kelas-timur', stageId: 'kelas', name: 'Pojok Baca Yuna & Globe', x: 2680 },
+  { id: 'wp-kelas-misi', stageId: 'kelas', name: 'Meja Guru (Kotak Rahasia)', x: 3820 },
 
   { id: 'wp-lap-awal', stageId: 'lapangan', name: 'Gerbang Sekolah', x: 145 },
-  { id: 'wp-lap-tengah', stageId: 'lapangan', name: 'Sungai & Arena Ayunan', x: 1060 },
-  { id: 'wp-lap-misi', stageId: 'lapangan', name: 'Stasiun Perisai Sandi', x: 1810 },
+  { id: 'wp-lap-tengah', stageId: 'lapangan', name: 'Sungai Dewi Sri & Ayunan', x: 1120 },
+  { id: 'wp-lap-timur', stageId: 'lapangan', name: 'Arena Trampolin & Gawang', x: 2740 },
+  { id: 'wp-lap-misi', stageId: 'lapangan', name: 'Stasiun Perisai Sandi', x: 4080 },
 
   { id: 'wp-kan-awal', stageId: 'kantin', name: 'Konter Kantin', x: 140 },
-  { id: 'wp-kan-tengah', stageId: 'kantin', name: 'Meja Makan & Vending', x: 890 },
-  { id: 'wp-kan-misi', stageId: 'kantin', name: 'Kios Pop-Up Phishing', x: 1660 },
+  { id: 'wp-kan-tengah', stageId: 'kantin', name: 'Meja Makan & Vending', x: 1290 },
+  { id: 'wp-kan-timur', stageId: 'kantin', name: 'Gerobak Es Krim & Air Mancur', x: 2680 },
+  { id: 'wp-kan-misi', stageId: 'kantin', name: 'Kios Pop-Up Phishing', x: 3920 },
 
   { id: 'wp-lab-awal', stageId: 'lab', name: 'Meja Komputer Awal', x: 120 },
-  { id: 'wp-lab-tengah', stageId: 'lab', name: 'Rak Server Sekolah', x: 1360 },
-  { id: 'wp-lab-misi', stageId: 'lab', name: 'Stasiun Pemancar Empati', x: 1730 },
+  { id: 'wp-lab-tengah', stageId: 'lab', name: 'Rak Server Sekolah', x: 1410 },
+  { id: 'wp-lab-timur', stageId: 'lab', name: 'Zona Robot & Printer 3D', x: 2780 },
+  { id: 'wp-lab-misi', stageId: 'lab', name: 'Stasiun Pemancar Empati', x: 4020 },
 ];
+
+export const DEFAULT_STAGE_CARDS: Record<StageId, MissionCardItem[]> = {
+  kelas: [
+    { id: 'c-k1', label: 'Alamat Rumah', emoji: '🏠', category: 'PRIVATE', hint: 'Rumahmu harus tetap rahasia!' },
+    { id: 'c-k2', label: 'Nama Sekolah', emoji: '🏫', category: 'PRIVATE', hint: 'Jangan sebut lokasi sekolah ke orang asing.' },
+    { id: 'c-k3', label: 'Hobi Menggambar', emoji: '🎨', category: 'PUBLIC', hint: 'Boleh diceritakan ke teman baru!' },
+    { id: 'c-k4', label: 'Warna Favorit', emoji: '🌈', category: 'PUBLIC', hint: 'Aman dibagikan untuk mencari teman!' },
+  ],
+  lapangan: [
+    { id: 'c-l1', label: 'Huruf Besar & Kecil', emoji: '🔤', category: 'TOKEN', hint: 'Campur huruf agar sandi kuat!' },
+    { id: 'c-l2', label: 'Angka Rahasia', emoji: '🔢', category: 'TOKEN', hint: 'Tambahkan angka selain tanggal lahir.' },
+    { id: 'c-l3', label: 'Simbol Ajaib', emoji: '✨', category: 'TOKEN', hint: 'Simbol seperti #!$ bikin perisai penuh!' },
+    { id: 'c-l4', label: 'Gembok Bintang', emoji: '🔐', category: 'TOKEN', hint: 'Kunci sandi jangan dibagi ke orang asing!' },
+  ],
+  kantin: [
+    { id: 'c-c1', label: '999.000 Koin Gratis!', emoji: '🎣', category: 'TRAP', hint: 'Ini kail pencuri data (Phishing)!' },
+    { id: 'c-c2', label: 'Bento Ibu Kantin', emoji: '🍱', category: 'SAFE', hint: 'Makanan sehat resmi dari Bibi Mei, aman!' },
+    { id: 'c-c3', label: 'Klik & Isi Alamat!', emoji: '⚠️', category: 'TRAP', hint: 'Jebakan! Hadiah asli tidak minta alamat rumah.' },
+  ],
+  lab: [
+    { id: 'c-x1', label: 'Kamu lambat!', emoji: '🌩️', category: 'BAD_WORD', hint: 'Ubah menjadi ucapan ramah!', goodWord: 'Semangat terus!' },
+    { id: 'c-x2', label: 'Gak bisa main!', emoji: '💢', category: 'BAD_WORD', hint: 'Ajak teman bermain bersama!', goodWord: 'Ayo main bareng!' },
+    { id: 'c-x3', label: 'Cupu ah!', emoji: '☁️', category: 'BAD_WORD', hint: 'Beri pujian tulus ke teman!', goodWord: 'Kamu hebat!' },
+  ],
+};
+
+export function getResolvedKiraName(rpgState: PlayerRpgState): string {
+  return rpgState.customKiraName?.trim() || 'Kira';
+}
+
+export function getResolvedMochiName(rpgState: PlayerRpgState): string {
+  return rpgState.customMochiName?.trim() || 'Mochi';
+}
+
+export function getResolvedNpcProfile(npcId: string, rpgState: PlayerRpgState): NpcProfile | null {
+  const base = NPC_PROFILES[npcId];
+  if (!base) return null;
+  const ov = rpgState.customNpcs?.[npcId];
+  if (!ov) return base;
+  return {
+    ...base,
+    name: ov.name?.trim() || base.name,
+    role: ov.role?.trim() || base.role,
+    greetings: ov.greetings && ov.greetings.length > 0 ? ov.greetings : base.greetings,
+    chatTopics: ov.chatTopics && ov.chatTopics.length > 0 ? ov.chatTopics : base.chatTopics,
+  };
+}
+
+export function getResolvedMainQuest(stageId: StageId, rpgState: PlayerRpgState): MainQuestStepDef {
+  const base = MAIN_QUEST_STEPS.find((m) => m.stageId === stageId) || MAIN_QUEST_STEPS[0];
+  const ov = rpgState.customMainQuests?.[stageId];
+  if (!ov) return base;
+  return {
+    ...base,
+    title: ov.title?.trim() || base.title,
+    objective: ov.objective?.trim() || base.objective,
+    targetName: ov.targetName?.trim() || base.targetName,
+    rewardExp: typeof ov.rewardExp === 'number' ? ov.rewardExp : base.rewardExp,
+    rewardStars: typeof ov.rewardStars === 'number' ? ov.rewardStars : base.rewardStars,
+  };
+}
+
+export function getResolvedSideQuest(questId: string, rpgState: PlayerRpgState): SideQuestDef | undefined {
+  const base = SIDE_QUESTS.find((q) => q.id === questId);
+  if (!base) return undefined;
+  const ov = rpgState.customSideQuests?.[questId];
+  if (!ov) return base;
+  return {
+    ...base,
+    ...ov,
+    title: ov.title?.trim() || base.title,
+    description: ov.description?.trim() || base.description,
+    giverName: ov.giverName?.trim() || base.giverName,
+  };
+}
+
+export function getResolvedStageCards(stageId: StageId, rpgState: PlayerRpgState): MissionCardItem[] {
+  const custom = rpgState.customMainQuests?.[stageId]?.cards;
+  if (custom && custom.length > 0) return custom;
+  return DEFAULT_STAGE_CARDS[stageId];
+}
 
 export const INITIAL_RPG_STATE: PlayerRpgState = {
   level: 1,
@@ -980,4 +1345,11 @@ export const INITIAL_RPG_STATE: PlayerRpgState = {
     perisai_jimat: 0,
   },
   totalStars: 0,
+  bossTrophies: [],
+  bestSurvivalSec: 0,
+  customKiraName: 'Kira',
+  customMochiName: 'Mochi',
+  customNpcs: {},
+  customMainQuests: {},
+  customSideQuests: {},
 };

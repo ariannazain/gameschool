@@ -1,13 +1,21 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Award, Lock, Shield, Sparkles } from 'lucide-react';
-import { LEVELS, STAGE_ORDER, StageId } from './game/levels';
+import { LEVELS, LevelConfig, STAGE_ORDER, StageId } from './game/levels';
+import {
+  CustomWorldEntry,
+  getResolvedLevel,
+  loadCustomLevels,
+  loadCustomWorlds,
+  saveCustomLevels,
+  saveCustomWorlds,
+} from './game/customLevels';
 import { SPRITE_MAP } from './assets/schoolSprites';
 import { PixelSpritePreview } from './components/PixelSpritePreview';
 import { PlatformerCanvas } from './components/PlatformerCanvas';
 import { AssetGallery } from './components/AssetGallery';
 import { MarioTitleScreen } from './components/MarioTitleScreen';
 import { MarioWorldMap } from './components/MarioWorldMap';
-import { NpcDialogueModal } from './components/NpcDialogueModal';
+import { EnvironmentEditor } from './components/EnvironmentEditor';
 import { QuestLogModal } from './components/QuestLogModal';
 import { FastTravelMapModal } from './components/FastTravelMapModal';
 import { SkillMapModal } from './components/SkillMapModal';
@@ -20,21 +28,26 @@ import { soundFX } from './audio/chiptune';
 import {
   ConsumableId,
   CraftRecipeDef,
+  CustomNpcOverride,
+  CustomStageMissionData,
+  getNextLevelExp,
+  getNextMeditationExp,
+  getResolvedKiraName,
+  getResolvedMainQuest,
+  getResolvedMochiName,
+  getResolvedSideQuest,
   INITIAL_RPG_STATE,
   LocalLegendDef,
-  MAIN_QUEST_STEPS,
   MaterialId,
   PlayerRpgState,
   ReliefPuzzleDef,
   SIDE_QUESTS,
-  SKILL_NODES,
   SideQuestDef,
+  SKILL_NODES,
   SkillNodeDef,
-  getNextLevelExp,
-  getNextMeditationExp,
 } from './game/rpgTypes';
 
-type AppView = 'TITLE' | 'WORLD_MAP' | 'PLAYING' | 'GALLERY' | 'OUTRO' | 'PARENT_PORTAL';
+type AppView = 'TITLE' | 'WORLD_MAP' | 'PLAYING' | 'EDITOR' | 'GALLERY' | 'OUTRO' | 'PARENT_PORTAL';
 type ActiveModal = 'none' | 'quests' | 'fast_travel' | 'skills' | 'wardrobe' | 'craft' | 'legend' | 'photo';
 
 const STORAGE_KEY = 'kira_rpg_state_v2';
@@ -42,8 +55,13 @@ const STORAGE_KEY = 'kira_rpg_state_v2';
 export default function App() {
   const [view, setView] = useState<AppView>('TITLE');
   const [activeStage, setActiveStage] = useState<StageId>('kelas');
+  const [customLevels, setCustomLevels] = useState<Partial<Record<StageId, LevelConfig>>>(() =>
+    loadCustomLevels()
+  );
+  const [customWorlds, setCustomWorlds] = useState<CustomWorldEntry[]>(() => loadCustomWorlds());
+  const [activeCustomWorldId, setActiveCustomWorldId] = useState<string | null>(null);
+  const [editorCustomWorldId, setEditorCustomWorldId] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
-  const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [photoSnap, setPhotoSnap] = useState<{ url: string; weatherName: string } | null>(null);
   const [spawnOverride, setSpawnOverride] = useState<{ x: number; nonce: number; label?: string } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -63,6 +81,13 @@ export default function App() {
         solvedReliefs: parsed.solvedReliefs || INITIAL_RPG_STATE.solvedReliefs,
         readLegends: parsed.readLegends || INITIAL_RPG_STATE.readLegends,
         discoveredSecrets: parsed.discoveredSecrets || INITIAL_RPG_STATE.discoveredSecrets,
+        bossTrophies: parsed.bossTrophies || INITIAL_RPG_STATE.bossTrophies,
+        bestSurvivalSec: parsed.bestSurvivalSec || INITIAL_RPG_STATE.bestSurvivalSec,
+        customKiraName: parsed.customKiraName ?? INITIAL_RPG_STATE.customKiraName,
+        customMochiName: parsed.customMochiName ?? INITIAL_RPG_STATE.customMochiName,
+        customNpcs: parsed.customNpcs ?? {},
+        customMainQuests: parsed.customMainQuests ?? {},
+        customSideQuests: parsed.customSideQuests ?? {},
       };
     } catch {
       return INITIAL_RPG_STATE;
@@ -76,6 +101,14 @@ export default function App() {
       // Ignore storage errors
     }
   }, [rpgState]);
+
+  useEffect(() => {
+    saveCustomLevels(customLevels);
+  }, [customLevels]);
+
+  useEffect(() => {
+    saveCustomWorlds(customWorlds);
+  }, [customWorlds]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -205,6 +238,32 @@ export default function App() {
     [applyExpAndStars]
   );
 
+  const handleCollectTrophy = useCallback(
+    (trophyId: string, name: string) => {
+      setRpgState((prev) => {
+        const list = prev.bossTrophies || [];
+        if (list.includes(trophyId)) return prev;
+        return {
+          ...prev,
+          bossTrophies: [...list, trophyId],
+        };
+      });
+      showToast(`Trofi Boss Koleksi diraih: ${name}!`);
+    },
+    [showToast]
+  );
+
+  const handleRecordSurvivalTime = useCallback((sec: number) => {
+    setRpgState((prev) => {
+      const clean = Math.max(0, Math.floor(sec));
+      if (clean <= (prev.bestSurvivalSec || 0)) return prev;
+      return {
+        ...prev,
+        bestSurvivalSec: clean,
+      };
+    });
+  }, []);
+
   const handleCraftWeapon = (recipe: CraftRecipeDef) => {
     setRpgState((prev) => {
       if (prev.craftedWeapons.includes(recipe.id)) return prev;
@@ -228,6 +287,7 @@ export default function App() {
 
   const startStage = (stage: StageId, customSpawn?: { x: number; label?: string }) => {
     soundFX.interact();
+    setActiveCustomWorldId(null);
     setActiveStage(stage);
     setSpawnOverride(customSpawn ? { x: customSpawn.x, nonce: Date.now(), label: customSpawn.label } : null);
     setRpgState((prev) => ({
@@ -237,10 +297,46 @@ export default function App() {
     setView('PLAYING');
   };
 
+  const handleSaveCustomWorld = useCallback((entry: CustomWorldEntry) => {
+    setCustomWorlds((prev) => {
+      const idx = prev.findIndex((w) => w.id === entry.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = entry;
+        return next;
+      }
+      return [entry, ...prev];
+    });
+    showToast(`Dunia "${entry.name}" tersimpan!`);
+  }, [showToast]);
+
+  const handleDeleteCustomWorld = useCallback((worldId: string) => {
+    setCustomWorlds((prev) => prev.filter((w) => w.id !== worldId));
+    setActiveCustomWorldId((prev) => (prev === worldId ? null : prev));
+    setEditorCustomWorldId((prev) => (prev === worldId ? null : prev));
+    showToast('Dunia kustom dihapus.');
+  }, [showToast]);
+
+  const handlePlayCustomWorld = useCallback((entry: CustomWorldEntry) => {
+    soundFX.interact();
+    setActiveCustomWorldId(entry.id);
+    setSpawnOverride(null);
+    setView('PLAYING');
+  }, []);
+
   const handleStageComplete = (stageScore: number) => {
+    if (activeCustomWorldId) {
+      const cw = customWorlds.find((w) => w.id === activeCustomWorldId);
+      applyExpAndStars(stageScore, 90);
+      showToast(`Dunia "${cw?.name || 'Kreasiku'}" selesai!`);
+      setActiveCustomWorldId(null);
+      setView('WORLD_MAP');
+      return;
+    }
+
     const currentIdx = STAGE_ORDER.indexOf(activeStage);
     const nextStage = currentIdx < STAGE_ORDER.length - 1 ? STAGE_ORDER[currentIdx + 1] : null;
-    const mq = MAIN_QUEST_STEPS.find((m) => m.stageId === activeStage);
+    const mq = getResolvedMainQuest(activeStage, rpgState);
 
     applyExpAndStars(mq?.rewardStars || stageScore, mq?.rewardExp || 80);
 
@@ -299,7 +395,8 @@ export default function App() {
         const nextProgress = { ...prev.sideQuestProgress };
         let changed = false;
 
-        for (const sq of SIDE_QUESTS) {
+        for (const baseSq of SIDE_QUESTS) {
+          const sq = getResolvedSideQuest(baseSq.id, prev) || baseSq;
           if (sq.targetType !== targetType || sq.targetKey !== targetKey) continue;
           if (prev.completedSideQuests.includes(sq.id)) continue;
 
@@ -381,7 +478,61 @@ export default function App() {
     [applyExpAndStars]
   );
 
-  const anyOverlayOpen = activeModal !== 'none' || activeNpcId !== null;
+  const handleUpdateHeroNames = useCallback(
+    (kiraName: string, mochiName: string) => {
+      setRpgState((prev) => ({
+        ...prev,
+        customKiraName: kiraName.trim() || 'Kira',
+        customMochiName: mochiName.trim() || 'Mochi',
+      }));
+      showToast('Nama karakter utama diperbarui!');
+    },
+    [showToast]
+  );
+
+  const handleSaveNpcOverride = useCallback(
+    (npcId: string, override: CustomNpcOverride | null) => {
+      setRpgState((prev) => {
+        const next = { ...(prev.customNpcs || {}) };
+        if (override === null) delete next[npcId];
+        else next[npcId] = override;
+        return { ...prev, customNpcs: next };
+      });
+      showToast(override === null ? 'Dialog karakter direset ke asli!' : 'Nama & dialog karakter disimpan!');
+    },
+    [showToast]
+  );
+
+  const handleSaveMainQuest = useCallback(
+    (stageId: StageId, data: CustomStageMissionData | null) => {
+      setRpgState((prev) => {
+        const next = { ...(prev.customMainQuests || {}) };
+        if (data === null) delete next[stageId];
+        else next[stageId] = { ...(next[stageId] || {}), ...data };
+        return { ...prev, customMainQuests: next };
+      });
+      showToast(data === null ? 'Misi utama kembali ke asli.' : 'Misi utama & kartu diperbarui!');
+    },
+    [showToast]
+  );
+
+  const handleSaveSideQuest = useCallback(
+    (questId: string, data: Partial<SideQuestDef> | null) => {
+      setRpgState((prev) => {
+        const next = { ...(prev.customSideQuests || {}) };
+        if (data === null) delete next[questId];
+        else next[questId] = { ...(next[questId] || {}), ...data };
+        return { ...prev, customSideQuests: next };
+      });
+      showToast(data === null ? 'Side mission kembali ke asli.' : 'Side mission diperbarui!');
+    },
+    [showToast]
+  );
+
+  const anyOverlayOpen = activeModal !== 'none';
+  const activeCustomWorld = activeCustomWorldId
+    ? customWorlds.find((w) => w.id === activeCustomWorldId) || null
+    : null;
 
   return (
     <div className="min-h-screen bg-[#FFF9F0] text-[#3B2F4A] flex flex-col justify-center px-3 py-4 md:px-6 md:py-5">
@@ -395,6 +546,7 @@ export default function App() {
       <main className="w-full">
         {view === 'TITLE' && (
           <MarioTitleScreen
+            kiraName={getResolvedKiraName(rpgState)}
             equipment={{
               makeup: rpgState.equippedMakeup,
               head: rpgState.equippedHead,
@@ -408,6 +560,11 @@ export default function App() {
             onPlay={() => {
               soundFX.interact();
               setView('WORLD_MAP');
+            }}
+            onOpenWorldCreator={() => {
+              soundFX.interact();
+              setEditorCustomWorldId(null);
+              setView('EDITOR');
             }}
             onOpenGallery={() => {
               soundFX.interact();
@@ -425,14 +582,27 @@ export default function App() {
           <MarioWorldMap
             rpgState={rpgState}
             selectedStage={activeStage}
+            customLevels={customLevels}
+            customWorlds={customWorlds}
             onSelectStage={(st) => setActiveStage(st)}
             onEnterStage={(st) => startStage(st)}
+            onPlayCustomWorld={handlePlayCustomWorld}
+            onEditCustomWorld={(wid) => {
+              soundFX.interact();
+              setEditorCustomWorldId(wid);
+              setView('EDITOR');
+            }}
             onOpenQuests={() => setActiveModal('quests')}
             onOpenFastTravel={() => setActiveModal('fast_travel')}
             onOpenSkills={() => setActiveModal('skills')}
             onOpenWardrobe={() => setActiveModal('wardrobe')}
             onOpenCraft={() => setActiveModal('craft')}
             onOpenLegend={() => setActiveModal('legend')}
+            onOpenEditor={() => {
+              soundFX.interact();
+              setEditorCustomWorldId(null);
+              setView('EDITOR');
+            }}
             onBackTitle={() => setView('TITLE')}
           />
         )}
@@ -440,6 +610,7 @@ export default function App() {
         {view === 'PLAYING' && (
           <PlatformerCanvas
             stageId={activeStage}
+            customLevel={activeCustomWorld ? activeCustomWorld.level : getResolvedLevel(activeStage, customLevels)}
             spawnOverride={spawnOverride}
             rpgState={rpgState}
             muted={muted}
@@ -453,20 +624,74 @@ export default function App() {
             onDiscoverWaypoint={handleDiscoverWaypoint}
             onCollectConsumable={handleCollectConsumable}
             onSideQuestProgress={handleSideQuestProgress}
-            onOpenNpc={(npcId) => setActiveNpcId(npcId)}
+            onAcceptSideQuest={handleAcceptSideQuest}
+            onClaimSideQuest={handleClaimSideQuest}
+            onSaveNpcOverride={handleSaveNpcOverride}
             onOpenQuests={() => setActiveModal('quests')}
             onOpenFastTravel={() => setActiveModal('fast_travel')}
             onOpenSkillMap={() => setActiveModal('skills')}
             onOpenWardrobe={() => setActiveModal('wardrobe')}
             onOpenCraft={() => setActiveModal('craft')}
             onOpenLegend={() => setActiveModal('legend')}
+            onOpenEditor={() => {
+              soundFX.interact();
+              setEditorCustomWorldId(activeCustomWorldId);
+              setView('EDITOR');
+            }}
             onCapturePhoto={(url, weatherName) => {
               setPhotoSnap({ url, weatherName });
               setActiveModal('photo');
             }}
             onUseConsumable={handleUseConsumable}
+            onCollectTrophy={handleCollectTrophy}
+            onRecordSurvivalTime={handleRecordSurvivalTime}
             onStageComplete={handleStageComplete}
             onBackToMap={() => setView('WORLD_MAP')}
+          />
+        )}
+
+        {view === 'EDITOR' && (
+          <EnvironmentEditor
+            initialStage={activeStage}
+            customLevels={customLevels}
+            customWorlds={customWorlds}
+            initialCustomWorldId={editorCustomWorldId}
+            rpgState={rpgState}
+            onSaveStageLevel={(sid, lvl) => {
+              setCustomLevels((prev) => ({ ...prev, [sid]: lvl }));
+              showToast(`Environment ${lvl.title} disimpan!`);
+            }}
+            onResetStageLevel={(sid) => {
+              setCustomLevels((prev) => {
+                const next = { ...prev };
+                delete next[sid];
+                return next;
+              });
+              showToast(`Stage ${LEVELS[sid].title} kembali ke asli.`);
+            }}
+            onSaveAndPlay={(sid, lvl) => {
+              setCustomLevels((prev) => ({ ...prev, [sid]: lvl }));
+              setActiveCustomWorldId(null);
+              setActiveStage(sid);
+              setSpawnOverride(null);
+              setRpgState((prev) => ({
+                ...prev,
+                visitedStages: prev.visitedStages.includes(sid) ? prev.visitedStages : [...prev.visitedStages, sid],
+              }));
+              setView('PLAYING');
+              showToast(`Memainkan ${lvl.title} versi kustom!`);
+            }}
+            onSaveCustomWorld={handleSaveCustomWorld}
+            onDeleteCustomWorld={handleDeleteCustomWorld}
+            onPlayCustomWorld={(entry) => {
+              handleSaveCustomWorld(entry);
+              handlePlayCustomWorld(entry);
+            }}
+            onUpdateHeroNames={handleUpdateHeroNames}
+            onSaveNpcOverride={handleSaveNpcOverride}
+            onSaveMainQuest={handleSaveMainQuest}
+            onSaveSideQuest={handleSaveSideQuest}
+            onBack={() => setView('WORLD_MAP')}
           />
         )}
 
@@ -493,22 +718,14 @@ export default function App() {
         )}
       </main>
 
-      {activeNpcId && (
-        <NpcDialogueModal
-          npcId={activeNpcId}
-          rpgState={rpgState}
-          onAcceptSideQuest={handleAcceptSideQuest}
-          onClaimSideQuest={handleClaimSideQuest}
-          onClose={() => setActiveNpcId(null)}
-        />
-      )}
-
       {activeModal === 'quests' && (
         <QuestLogModal
           rpgState={rpgState}
           currentStage={activeStage}
           onNavigateStage={(st) => startStage(st)}
           onClaimSideQuest={handleClaimSideQuest}
+          onSaveMainQuest={(sid, data) => handleSaveMainQuest(sid, data)}
+          onSaveSideQuest={(qid, data) => handleSaveSideQuest(qid, data)}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -572,7 +789,7 @@ export default function App() {
       {activeModal === 'photo' && photoSnap && (
         <PhotoModeModal
           snapshotUrl={photoSnap.url}
-          stageTitle={LEVELS[activeStage].title}
+          stageTitle={activeCustomWorld ? activeCustomWorld.name : getResolvedLevel(activeStage, customLevels).title}
           weatherName={photoSnap.weatherName}
           onClose={() => setActiveModal('none')}
         />
@@ -611,7 +828,7 @@ function OutroScreen({
       <div>
         <p className="font-pixel text-xs text-[#16A34A]">SEMUA STAGE SELESAI!</p>
         <h1 className="font-display text-3xl font-bold mt-1">
-          Pahlawan Siber Level {rpgState.level}
+          {getResolvedKiraName(rpgState)} & {getResolvedMochiName(rpgState)} · Level {rpgState.level}
         </h1>
       </div>
 

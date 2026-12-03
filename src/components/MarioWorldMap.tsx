@@ -5,13 +5,16 @@ import {
   BookOpen,
   Compass,
   Hammer,
+  Paintbrush,
   Play,
+  Plus,
   ScrollText,
   Star,
   Zap,
 } from 'lucide-react';
-import { LEVELS, STAGE_ORDER, StageId } from '../game/levels';
-import { PlayerRpgState } from '../game/rpgTypes';
+import { LEVELS, LevelConfig, STAGE_ORDER, StageId } from '../game/levels';
+import { CustomWorldEntry } from '../game/customLevels';
+import { getResolvedMainQuest, PlayerRpgState } from '../game/rpgTypes';
 import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { drawKiraWithEquipment } from '../utils/kiraOverlayRenderer';
@@ -20,14 +23,19 @@ import { soundFX } from '../audio/chiptune';
 interface MarioWorldMapProps {
   rpgState: PlayerRpgState;
   selectedStage: StageId;
+  customLevels?: Partial<Record<StageId, LevelConfig>>;
+  customWorlds?: CustomWorldEntry[];
   onSelectStage: (stage: StageId) => void;
   onEnterStage: (stage: StageId) => void;
+  onPlayCustomWorld?: (world: CustomWorldEntry) => void;
+  onEditCustomWorld?: (worldId: string) => void;
   onOpenQuests: () => void;
   onOpenFastTravel: () => void;
   onOpenSkills: () => void;
   onOpenWardrobe: () => void;
   onOpenCraft: () => void;
   onOpenLegend: () => void;
+  onOpenEditor: () => void;
   onBackTitle: () => void;
 }
 
@@ -41,14 +49,19 @@ const NODE_COORDS: Record<StageId, { x: number; y: number; icon: string; label: 
 export function MarioWorldMap({
   rpgState,
   selectedStage,
+  customLevels,
+  customWorlds = [],
   onSelectStage,
   onEnterStage,
+  onPlayCustomWorld,
+  onEditCustomWorld,
   onOpenQuests,
   onOpenFastTravel,
   onOpenSkills,
   onOpenWardrobe,
   onOpenCraft,
   onOpenLegend,
+  onOpenEditor,
   onBackTitle,
 }: MarioWorldMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -119,17 +132,46 @@ export function MarioWorldMap({
           kiraX += dx * 0.14;
           kiraY += dy * 0.14;
 
-          // Pastel grass & sky overworld backdrop
-          ctx.fillStyle = '#DDF2FD';
-          ctx.fillRect(0, 0, 800, 96);
-          ctx.fillStyle = '#DCFCE7';
-          ctx.fillRect(0, 96, 800, 354);
+          // Layered Pixel Sky & Meadow Overworld Backdrop
+          const mapSky = ['#93C5FD', '#BAE6FD', '#DDF2FD', '#FEF3C7'];
+          mapSky.forEach((col, i) => {
+            ctx.fillStyle = col;
+            ctx.fillRect(0, i * 26, 800, 27);
+          });
+          // Sun & Clouds in upper sky
+          ctx.fillStyle = '#FEF08A';
+          ctx.fillRect(710, 16, 30, 30);
+          ctx.fillStyle = '#FFFFFF';
+          for (let i = 0; i < 4; i++) {
+            const cx = ((i * 220 + t * 10) % 880) - 60;
+            const cy = 22 + (i % 2) * 20;
+            ctx.fillRect(Math.round(cx), cy + 6, 56, 12);
+            ctx.fillRect(Math.round(cx + 12), cy - 4, 32, 12);
+          }
 
-          // Decorative meadow patches & sakura trees
+          // Distant Hill Ridge
+          ctx.fillStyle = '#A7F3D0';
+          ctx.fillRect(0, 82, 800, 24);
+          ctx.fillRect(40, 70, 140, 14);
+          ctx.fillRect(320, 66, 180, 18);
+          ctx.fillRect(600, 72, 150, 12);
+
+          // Main Grass Meadow
+          ctx.fillStyle = '#DCFCE7';
+          ctx.fillRect(0, 104, 800, 346);
+
+          // Shimmering Pond + Meadow Patches + Sakura Trees
+          ctx.fillStyle = '#BAE6FD';
+          ctx.fillRect(285, 315, 110, 34);
+          ctx.fillStyle = '#7DD3FC';
+          ctx.fillRect(295, 322, 90, 20);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(306 + Math.round(Math.sin(t * 3) * 6), 328, 18, 3);
+
           ctx.fillStyle = '#BBF7D0';
-          ctx.fillRect(60, 145, 160, 44);
-          ctx.fillRect(360, 285, 190, 48);
-          ctx.fillRect(590, 125, 170, 42);
+          ctx.fillRect(55, 145, 165, 46);
+          ctx.fillRect(435, 292, 185, 48);
+          ctx.fillRect(585, 125, 175, 44);
           drawSpr(ctx, 'lapangan_pohon_sakura', 0, 75, 170, 2);
           drawSpr(ctx, 'lapangan_pohon_sakura', 0, 420, 155, 2);
           drawSpr(ctx, 'lapangan_pohon_sakura', 0, 735, 345, 2);
@@ -265,7 +307,9 @@ export function MarioWorldMap({
     setHoveredStage(hit);
   };
 
-  const activeLevel = LEVELS[selectedStage];
+  const activeLevel = customLevels?.[selectedStage] ?? LEVELS[selectedStage];
+  const activeQuest = getResolvedMainQuest(selectedStage, rpgState);
+  const isCustomStage = Boolean(customLevels?.[selectedStage]);
   const isUnlocked = rpgState.visitedStages.includes(selectedStage);
 
   return (
@@ -304,6 +348,9 @@ export function MarioWorldMap({
           <button onClick={onOpenLegend} className="pixel-btn bg-[#E9D5FF] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
             <BookOpen className="w-3.5 h-3.5" /> KITAB
           </button>
+          <button onClick={onOpenEditor} className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0">
+            <Paintbrush className="w-3.5 h-3.5 text-[#0F766E]" /> BUAT DUNIA
+          </button>
         </div>
       </div>
 
@@ -322,22 +369,119 @@ export function MarioWorldMap({
         <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-3 bg-[#FFFDF9]/95 border-3 border-[#3B2F4A] rounded-2xl px-4 py-3">
           <div>
             <p className="font-pixel text-[11px] text-[#FF6B8B]">
-              STAGE {activeLevel.stageNumber} · {activeLevel.subtitle.toUpperCase()}
+              STAGE {activeLevel.stageNumber} · {activeQuest.targetName.toUpperCase()}
+              {isCustomStage ? ' · KUSTOM' : ''}
             </p>
             <h2 className="font-display text-lg md:text-xl font-bold leading-tight">
               {activeLevel.title}
             </h2>
           </div>
 
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onOpenEditor}
+              className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-4 py-3 rounded-xl font-pixel text-xs flex items-center gap-1.5"
+            >
+              <Paintbrush className="w-4 h-4 text-[#0F766E]" />
+              ATUR
+            </button>
+            <button
+              disabled={!isUnlocked}
+              onClick={() => onEnterStage(selectedStage)}
+              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] disabled:bg-[#E5E7EB] px-6 py-3 rounded-xl font-pixel text-xs md:text-sm flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              {isUnlocked ? 'MASUK STAGE' : 'TERKUNCI'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Dunia Kreasiku (Standalone Custom Worlds) */}
+      <div className="pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Paintbrush className="w-4 h-4 text-[#0F766E]" />
+            <h3 className="font-pixel text-xs text-[#3B2F4A]">DUNIA KREASIKU</h3>
+            <span className="font-pixel text-[10px] px-2 py-0.5 rounded-lg bg-[#CCFBF1] text-[#0F766E] border border-[#3B2F4A]">
+              {customWorlds.length} DUNIA
+            </span>
+          </div>
           <button
-            disabled={!isUnlocked}
-            onClick={() => onEnterStage(selectedStage)}
-            className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] disabled:bg-[#E5E7EB] px-6 py-3 rounded-xl font-pixel text-xs md:text-sm flex items-center gap-2"
+            onClick={onOpenEditor}
+            className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Play className="w-4 h-4 fill-current" />
-            {isUnlocked ? 'MASUK STAGE' : 'TERKUNCI'}
+            <Plus className="w-3.5 h-3.5 text-[#0F766E]" />
+            Buat Dunia Baru
           </button>
         </div>
+
+        {customWorlds.length === 0 ? (
+          <div className="bg-[#F0FDFA] border-2 border-dashed border-[#0F766E]/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs md:text-sm text-[#4B3F5A]">
+              Buat dunia petualanganmu sendiri! Atur karakter, landscape, ranjau, gerbang teka-teki, dan Boss sesukamu.
+            </p>
+            <button
+              onClick={onOpenEditor}
+              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-4 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Paintbrush className="w-3.5 h-3.5" />
+              MULAI KREASI
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {customWorlds.map((cw) => {
+              const bossCount = cw.level.bosses?.length || 0;
+              const puzzleCount = cw.level.puzzles?.length || 0;
+              const hazardCount = cw.level.hazards?.length || 0;
+              return (
+                <div
+                  key={cw.id}
+                  className="bg-white border-2 border-[#3B2F4A] rounded-2xl p-3 flex flex-col justify-between gap-2.5 shadow-[0_3px_0_#3B2F4A]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-display font-bold text-sm text-[#3B2F4A] truncate">
+                        {cw.name}
+                      </p>
+                      <p className="font-pixel text-[10px] text-[#49639E] mt-0.5 tabular-nums">
+                        {cw.level.worldWidth}px · {bossCount} Boss · {puzzleCount} Teka · {hazardCount} Ranjau
+                      </p>
+                    </div>
+                    <span
+                      className="w-5 h-5 rounded-md border-2 border-[#3B2F4A] shrink-0"
+                      style={{ backgroundColor: cw.level.skyColor }}
+                      title="Warna Langit"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        soundFX.interact();
+                        onEditCustomWorld?.(cw.id);
+                      }}
+                      className="pixel-btn flex-1 bg-[#EEF8FF] hover:bg-[#DDF2FD] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <Paintbrush className="w-3 h-3" />
+                      EDIT
+                    </button>
+                    <button
+                      onClick={() => {
+                        soundFX.interact();
+                        onPlayCustomWorld?.(cw);
+                      }}
+                      className="pixel-btn flex-1 bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      MAIN
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

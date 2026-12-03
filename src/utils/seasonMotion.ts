@@ -1,0 +1,193 @@
+import { SPRITE_MAP } from '../assets/schoolSprites';
+import { getSpriteDimensions, renderSpriteToCanvas, SeasonId } from '../assets/pixelPalette';
+import {
+  GROUND_GRID_ROW,
+  GROUND_Y,
+  LevelConfig,
+  PIXEL_SCALE,
+  TILE_GRID_SIZE,
+  VIEWPORT_W,
+  getTerrainTileSpriteId,
+} from '../game/levels';
+import { SEASON_ORDER } from '../game/rpgTypes';
+
+const SEASON_ADAPTED_IDS = new Set([
+  'env_pohon_cemara',
+  'env_pohon_kelapa',
+  'env_pohon_ek',
+  'env_semak_berbunga',
+  'env_tanaman_merambat',
+  'lapangan_pohon_sakura',
+  'kelas_tanaman',
+  'tile_tanah_rumput',
+  'tile_forest',
+]);
+
+const FOLIAGE_SWAY_IDS = new Set([
+  'env_pohon_cemara',
+  'env_pohon_kelapa',
+  'env_pohon_ek',
+  'env_semak_berbunga',
+  'env_tanaman_merambat',
+  'lapangan_pohon_sakura',
+  'kelas_tanaman',
+]);
+
+export function isSeasonAdaptedSprite(spriteId: string): boolean {
+  return SEASON_ADAPTED_IDS.has(spriteId);
+}
+
+export function isFoliageSwaySprite(spriteId: string): boolean {
+  return FOLIAGE_SWAY_IDS.has(spriteId);
+}
+
+export function resolveSeasonForLevel(level: LevelConfig, elapsedSec: number): SeasonId {
+  if (level.seasonMode && level.seasonMode !== 'auto') {
+    return level.seasonMode;
+  }
+  const idx = Math.floor(elapsedSec / 45) % SEASON_ORDER.length;
+  return SEASON_ORDER[idx] || 'semi';
+}
+
+export interface LivingSpriteOptions {
+  flipX?: boolean;
+  scale?: number;
+  seasonId?: SeasonId;
+  time?: number;
+  swayImpulse?: number;
+  bobY?: number;
+}
+
+export function drawLivingSprite(
+  ctx: CanvasRenderingContext2D,
+  spriteId: string,
+  frameIdx: number,
+  x: number,
+  y: number,
+  opts: LivingSpriteOptions = {}
+): { w: number; h: number } {
+  const spr = SPRITE_MAP[spriteId];
+  if (!spr) return { w: 32, h: 32 };
+
+  const scale = opts.scale ?? PIXEL_SCALE;
+  const seasonId = opts.seasonId ?? 'semi';
+  const time = opts.time ?? 0;
+  const adapt = isSeasonAdaptedSprite(spriteId);
+  const canvas = renderSpriteToCanvas(spr, frameIdx, scale, seasonId, adapt);
+  const w = canvas.width;
+  const h = canvas.height;
+  const drawY = y + (opts.bobY ?? 0);
+
+  const doesSway = isFoliageSwaySprite(spriteId);
+  const sway = doesSway
+    ? Math.sin(time * 2.3 + x * 0.015) * 0.042 + (opts.swayImpulse ?? 0)
+    : 0;
+
+  if (opts.flipX || Math.abs(sway) > 0.001) {
+    ctx.save();
+    if (doesSway) {
+      // Anchor sway at bottom center so trunk stays planted while canopy sways gently
+      ctx.translate(Math.round(x + w / 2), Math.round(drawY + h));
+      ctx.transform(1, 0, sway, 1, 0, 0);
+      if (opts.flipX) ctx.scale(-1, 1);
+      ctx.drawImage(canvas, Math.round(-w / 2), -h);
+    } else {
+      ctx.translate(Math.round(x + w), Math.round(drawY));
+      ctx.scale(-1, 1);
+      ctx.drawImage(canvas, 0, 0);
+    }
+    ctx.restore();
+  } else {
+    ctx.drawImage(canvas, Math.round(x), Math.round(drawY));
+  }
+
+  return { w, h };
+}
+
+export function drawTerrainGrid(
+  ctx: CanvasRenderingContext2D,
+  level: LevelConfig,
+  cameraX: number,
+  time: number,
+  seasonId: SeasonId = 'semi'
+): void {
+  const tiles = level.terrainTiles || [];
+  const minGx = Math.floor(cameraX / TILE_GRID_SIZE) - 1;
+  const maxGx = Math.ceil((cameraX + VIEWPORT_W) / TILE_GRID_SIZE) + 1;
+
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    if (t.gx < minGx || t.gx > maxGx) continue;
+
+    const screenX = Math.round(t.gx * TILE_GRID_SIZE - cameraX);
+    const screenY = Math.round(t.gy * TILE_GRID_SIZE);
+
+    if (t.tileType === 'waterfall') {
+      const spr = SPRITE_MAP.tile_waterfall;
+      if (spr) {
+        const frame = Math.floor(time * 7 + t.gx) % spr.frames.length;
+        const c = renderSpriteToCanvas(spr, frame, PIXEL_SCALE, seasonId, false);
+        ctx.drawImage(c, screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
+      } else {
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
+      }
+      // Living foam shimmer highlight
+      const shimmerOffset = Math.round(((time * 36 + t.gy * 17) % (TILE_GRID_SIZE - 8)));
+      ctx.fillStyle = 'rgba(255,255,255,0.48)';
+      ctx.fillRect(screenX + 8, screenY + shimmerOffset, 8, 5);
+      ctx.fillRect(screenX + 28, screenY + ((shimmerOffset + 22) % (TILE_GRID_SIZE - 6)), 10, 4);
+      continue;
+    }
+
+    const spriteId = getTerrainTileSpriteId(t.tileType);
+    const spr = SPRITE_MAP[spriteId];
+    if (spr) {
+      const c = renderSpriteToCanvas(spr, 0, PIXEL_SCALE, seasonId, isSeasonAdaptedSprite(spriteId));
+      ctx.drawImage(c, screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
+    } else {
+      ctx.fillStyle = level.floorAccentColor;
+      ctx.fillRect(screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
+    }
+
+    // Subtle top rim highlight for floating Mario platforms above row 8
+    if (t.gy < GROUND_GRID_ROW) {
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(screenX + 2, screenY, TILE_GRID_SIZE - 4, 2);
+      ctx.fillStyle = 'rgba(59,47,74,0.16)';
+      ctx.fillRect(screenX, screenY + TILE_GRID_SIZE - 2, TILE_GRID_SIZE, 2);
+    }
+  }
+}
+
+export function buildSolidTerrainSet(level: LevelConfig): Set<string> {
+  const set = new Set<string>();
+  if (!level.customTerrain) return set;
+  for (const tile of level.terrainTiles || []) {
+    if (tile.tileType === 'waterfall') continue;
+    set.add(`${tile.gx},${tile.gy}`);
+  }
+  return set;
+}
+
+export function findSafeSurfaceY(level: LevelConfig, worldX: number, entityHeight: number): number {
+  if (!level.customTerrain) {
+    return GROUND_Y - entityHeight;
+  }
+  const gx = Math.floor(worldX / TILE_GRID_SIZE);
+  const colTiles = (level.terrainTiles || [])
+    .filter((t) => t.gx === gx && t.tileType !== 'waterfall')
+    .sort((a, b) => a.gy - b.gy);
+  if (colTiles.length > 0) {
+    return colTiles[0].gy * TILE_GRID_SIZE - entityHeight;
+  }
+  return GROUND_Y - entityHeight;
+}
+
+export function getSpriteWorldBox(spriteId: string, pixelScale?: number): { w: number; h: number } {
+  const spr = SPRITE_MAP[spriteId];
+  const scale = pixelScale ?? PIXEL_SCALE;
+  if (!spr) return { w: 48, h: 48 };
+  const dims = getSpriteDimensions(spr.frames[0]);
+  return { w: dims.width * scale, h: dims.height * scale };
+}

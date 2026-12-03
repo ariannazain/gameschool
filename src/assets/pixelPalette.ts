@@ -1,4 +1,16 @@
-export type SpriteCategory = 'Karakter' | 'Kelas' | 'Lapangan' | 'Kantin' | 'Lab' | 'Platformer' | 'Candi' | 'Kerajinan';
+export type SpriteCategory =
+  | 'Karakter'
+  | 'Kelas'
+  | 'Lapangan'
+  | 'Kantin'
+  | 'Lab'
+  | 'Platformer'
+  | 'Candi'
+  | 'Kerajinan'
+  | 'Bioma'
+  | 'Hewan';
+
+export type SeasonId = 'semi' | 'panas' | 'gugur' | 'hujan';
 
 export interface PixelSpriteDef {
   id: string;
@@ -44,6 +56,34 @@ export const PALETTE: Record<string, string> = {
   'a': '#FB923C', // Apricot orange
 };
 
+const SEASON_FOLIAGE_SWAPS: Record<SeasonId, Record<string, string>> = {
+  semi: {},
+  panas: {
+    'G': '#4ADE80',
+    'g': '#16A34A',
+    'T': '#34D399',
+    't': '#15803D',
+    'P': '#FDE047',
+    'p': '#F59E0B',
+  },
+  gugur: {
+    'G': '#FDBA74',
+    'g': '#FB923C',
+    'T': '#FDE047',
+    't': '#D97706',
+    'P': '#FB7185',
+    'p': '#EA580C',
+  },
+  hujan: {
+    'G': '#5EEAD4',
+    'g': '#0D9488',
+    'T': '#2DD4BF',
+    't': '#115E59',
+    'P': '#93C5FD',
+    'p': '#3B82F6',
+  },
+};
+
 const canvasCache = new Map<string, HTMLCanvasElement>();
 
 export function getSpriteDimensions(grid?: string[]): { width: number; height: number } {
@@ -56,12 +96,15 @@ export function getSpriteDimensions(grid?: string[]): { width: number; height: n
 export function renderSpriteToCanvas(
   sprite: PixelSpriteDef,
   frameIndex = 0,
-  scale = 1
+  scale = 1,
+  seasonId: SeasonId = 'semi',
+  adaptSeason = false
 ): HTMLCanvasElement {
   const frameCount = sprite.frames.length || 1;
   const rawIndex = Number.isFinite(frameIndex) ? Math.floor(frameIndex) : 0;
   const safeFrame = ((rawIndex % frameCount) + frameCount) % frameCount;
-  const cacheKey = `${sprite.id}:${safeFrame}:${scale}`;
+  const effectiveSeason = adaptSeason ? seasonId : 'semi';
+  const cacheKey = `${sprite.id}:${safeFrame}:${scale}:${effectiveSeason}`;
   const existing = canvasCache.get(cacheKey);
   if (existing) return existing;
 
@@ -75,12 +118,13 @@ export function renderSpriteToCanvas(
   if (!ctx) return canvas;
 
   ctx.imageSmoothingEnabled = false;
+  const swaps = adaptSeason ? SEASON_FOLIAGE_SWAPS[seasonId] : {};
 
   for (let y = 0; y < height; y++) {
     const row = grid[y] || '';
     for (let x = 0; x < row.length; x++) {
       const ch = row[x];
-      const color = PALETTE[ch];
+      const color = swaps[ch] || PALETTE[ch];
       if (!color || color === 'transparent') continue;
       ctx.fillStyle = color;
       ctx.fillRect(x * scale, y * scale, scale, scale);

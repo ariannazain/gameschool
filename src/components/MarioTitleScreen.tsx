@@ -1,24 +1,28 @@
 import React, { useEffect, useRef } from 'react';
-import { Play, Images, Shield, Volume2, VolumeX } from 'lucide-react';
+import { Play, Images, Shield, Volume2, VolumeX, Paintbrush } from 'lucide-react';
 import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { drawKiraWithEquipment, KiraEquipmentVisuals } from '../utils/kiraOverlayRenderer';
 
 interface MarioTitleScreenProps {
+  kiraName?: string;
   equipment: KiraEquipmentVisuals;
   muted: boolean;
   hasProgress: boolean;
   onPlay: () => void;
+  onOpenWorldCreator: () => void;
   onOpenGallery: () => void;
   onOpenParent: () => void;
   onToggleMute: () => void;
 }
 
 export function MarioTitleScreen({
+  kiraName,
   equipment,
   muted,
   hasProgress,
   onPlay,
+  onOpenWorldCreator,
   onOpenGallery,
   onOpenParent,
   onToggleMute,
@@ -58,25 +62,83 @@ export function MarioTitleScreen({
         if (ctx) {
           ctx.imageSmoothingEnabled = false;
 
-          // Sky
-          ctx.fillStyle = '#DDF2FD';
-          ctx.fillRect(0, 0, W, H);
+          // Stepped Pixel Sky Bands
+          const skyBands = ['#93C5FD', '#BAE6FD', '#DDF2FD', '#E0F7FE', '#FEF3C7'];
+          const bandH = Math.ceil(GROUND_Y / skyBands.length);
+          skyBands.forEach((col, i) => {
+            ctx.fillStyle = col;
+            ctx.fillRect(0, i * bandH, W, bandH + 2);
+          });
 
-          // Clouds
-          ctx.fillStyle = '#FFFFFF';
-          for (let i = 0; i < 4; i++) {
-            const cx = ((i * 230 + t * 14) % (W + 140)) - 90;
-            const cy = 48 + (i % 2) * 34;
-            ctx.fillRect(Math.round(cx), cy, 78, 22);
-            ctx.fillRect(Math.round(cx + 16), cy - 14, 44, 16);
+          // Radiant Pixel Sun & Soft Sunbeams
+          ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
+          ctx.fillRect(632, 34, 64, 64);
+          ctx.fillStyle = '#FEF08A';
+          ctx.fillRect(646, 48, 36, 36);
+          ctx.fillStyle = '#FFFBEB';
+          ctx.fillRect(654, 56, 20, 20);
+
+          ctx.fillStyle = 'rgba(253, 224, 71, 0.11)';
+          for (let sx = 90; sx < W; sx += 240) {
+            ctx.beginPath();
+            ctx.moveTo(sx, 0);
+            ctx.lineTo(sx + 70, 0);
+            ctx.lineTo(sx + 165, GROUND_Y);
+            ctx.lineTo(sx + 40, GROUND_Y);
+            ctx.closePath();
+            ctx.fill();
           }
 
-          // Distant pastel hills
+          // Distant Mountain & Candi Silhouette
+          ctx.fillStyle = '#B8D4F5';
+          ctx.fillRect(30, 254, 170, 112);
+          ctx.fillRect(60, 228, 110, 28);
+          ctx.fillRect(92, 206, 46, 24);
+          ctx.fillRect(280, 272, 82, 94);
+          ctx.fillRect(298, 250, 46, 24);
+          ctx.fillRect(310, 232, 22, 20);
+          ctx.fillRect(510, 248, 180, 118);
+          ctx.fillRect(546, 220, 108, 30);
+
+          // 2-Layer Fluffy Pixel Clouds
+          for (let i = 0; i < 4; i++) {
+            const cx = ((i * 230 + t * 12) % (W + 140)) - 90;
+            const cy = 44 + (i % 2) * 32;
+            ctx.fillStyle = 'rgba(186, 230, 253, 0.75)';
+            ctx.fillRect(Math.round(cx + 4), cy + 16, 74, 8);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(Math.round(cx), cy + 6, 78, 14);
+            ctx.fillRect(Math.round(cx + 14), cy - 8, 46, 16);
+          }
+
+          // Multi-tone Pastel Hills & Sakura Bushes
           ctx.fillStyle = '#C7F2D9';
-          ctx.fillRect(40, 290, 240, 80);
-          ctx.fillRect(90, 265, 140, 30);
-          ctx.fillRect(490, 280, 270, 90);
-          ctx.fillRect(550, 250, 150, 35);
+          ctx.fillRect(20, 290, 260, 80);
+          ctx.fillRect(72, 265, 150, 30);
+          ctx.fillRect(480, 280, 290, 90);
+          ctx.fillRect(540, 250, 165, 35);
+          ctx.fillStyle = '#A7F3D0';
+          ctx.fillRect(230, 314, 240, 56);
+          ctx.fillRect(275, 294, 150, 24);
+
+          // Picket Fence along horizon
+          ctx.fillStyle = 'rgba(255, 253, 249, 0.78)';
+          ctx.fillRect(0, GROUND_Y - 14, W, 3);
+          ctx.fillRect(0, GROUND_Y - 6, W, 3);
+          for (let fx = 12; fx < W; fx += 24) {
+            ctx.fillRect(fx, GROUND_Y - 20, 6, 20);
+          }
+
+          // Tiny Pixel Birds
+          ctx.fillStyle = '#49639E';
+          for (let b = 0; b < 3; b++) {
+            const bx = Math.round(((b * 230 + t * 26) % (W + 60)) - 30);
+            const by = 82 + b * 22 + Math.round(Math.sin(t * 5 + b) * 3);
+            const wing = Math.sin(t * 9 + b) > 0 ? -2 : 2;
+            ctx.fillRect(bx, by, 4, 2);
+            ctx.fillRect(bx - 4, by + wing, 4, 2);
+            ctx.fillRect(bx + 4, by + wing, 4, 2);
+          }
 
           // School scenery props
           drawSpr(ctx, 'lapangan_pohon_sakura', 0, 56, GROUND_Y - 36 * SCALE);
@@ -154,7 +216,7 @@ export function MarioTitleScreen({
         <div className="absolute inset-x-0 top-7 md:top-10 flex flex-col items-center text-center px-4 pointer-events-none">
           <div className="bg-[#FFFDF9]/95 border-4 border-[#3B2F4A] shadow-[0_6px_0_#3B2F4A] rounded-2xl px-7 py-3.5 md:px-10 md:py-4 pointer-events-auto">
             <h1 className="font-pixel text-3xl sm:text-5xl text-[#FF6B8B] tracking-wider drop-shadow-[2px_2px_0_#3B2F4A]">
-              KIRA
+              {(kiraName || 'KIRA').toUpperCase()}
             </h1>
             <p className="font-pixel text-[11px] sm:text-xs text-[#49639E] mt-1 tracking-widest">
               PENJELAJAH SIBER · SEKOLAH SAKURA
@@ -164,15 +226,23 @@ export function MarioTitleScreen({
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3 pointer-events-auto">
             <button
               onClick={onPlay}
-              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-7 py-3.5 rounded-2xl font-pixel text-sm md:text-base flex items-center gap-2.5"
+              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-7 py-3.5 rounded-2xl font-pixel text-sm md:text-base flex items-center gap-2.5 whitespace-nowrap shrink-0"
             >
               <Play className="w-5 h-5 fill-current" />
               {hasProgress ? 'LANJUT MAIN' : 'MULAI MAIN'}
             </button>
 
             <button
+              onClick={onOpenWorldCreator}
+              className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-5 py-3.5 rounded-2xl font-pixel text-xs md:text-sm flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Paintbrush className="w-4 h-4 text-[#0F766E]" />
+              BUAT DUNIA
+            </button>
+
+            <button
               onClick={onOpenGallery}
-              className="pixel-btn bg-white/95 hover:bg-[#FFF0F5] text-[#3B2F4A] px-5 py-3.5 rounded-2xl font-pixel text-xs md:text-sm flex items-center gap-2"
+              className="pixel-btn bg-white/95 hover:bg-[#FFF0F5] text-[#3B2F4A] px-5 py-3.5 rounded-2xl font-pixel text-xs md:text-sm flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <Images className="w-4 h-4" />
               GALERI ASET

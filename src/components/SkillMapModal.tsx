@@ -61,6 +61,7 @@ export function SkillMapModal({ rpgState, onUnlockSkill, onClose }: SkillMapModa
             <span>
               LVL {skill.requiredLevel}+
               {skill.requiredMeditationLevel ? ` · MED ${skill.requiredMeditationLevel}+` : ''}
+              {` · CD ${skill.cooldownSec}s`}
             </span>
             {status === 'unlocked' ? (
               <span className="flex items-center gap-1 text-[#166534]">

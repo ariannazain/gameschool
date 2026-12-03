@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Backpack, Glasses, Lock, Sparkles, CheckCircle2, X, Shirt } from 'lucide-react';
+import { Backpack, Glasses, Lock, Sparkles, CheckCircle2, X, Shirt, Trophy } from 'lucide-react';
 import {
   ADAT_OUTFITS,
   AdatOutfitId,
   BAG_ACCESSORIES,
   BagAccessoryId,
+  BOSS_TROPHIES,
   CONSUMABLE_ITEMS,
   ConsumableId,
   GLASSES_ACCESSORIES,
@@ -43,7 +44,7 @@ export function WardrobeBagModal({
   onUseConsumable,
   onClose,
 }: WardrobeBagModalProps) {
-  const [tab, setTab] = useState<'adat' | 'makeup' | 'atribut' | 'tas'>('adat');
+  const [tab, setTab] = useState<'adat' | 'makeup' | 'atribut' | 'tas' | 'trofi'>('adat');
 
   return (
     <div className="fixed inset-0 z-50 bg-[#3B2F4A]/55 backdrop-blur-xs flex items-center justify-center p-4">
@@ -117,11 +118,19 @@ export function WardrobeBagModal({
               </button>
               <button
                 onClick={() => setTab('tas')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap ${
                   tab === 'tas' ? 'bg-[#3B2F4A] text-white' : 'text-[#5C4B6E]'
                 }`}
               >
                 <Backpack className="w-3.5 h-3.5" /> Item Pakai
+              </button>
+              <button
+                onClick={() => setTab('trofi')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap ${
+                  tab === 'trofi' ? 'bg-[#3B2F4A] text-white' : 'text-[#5C4B6E]'
+                }`}
+              >
+                <Trophy className="w-3.5 h-3.5" /> Trofi Boss ({(rpgState.bossTrophies || []).length}/{BOSS_TROPHIES.length})
               </button>
             </div>
 
@@ -342,6 +351,53 @@ export function WardrobeBagModal({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {/* Tab 4: Boss Trophies & Survival Record */}
+            {tab === 'trofi' && (
+              <div className="space-y-3">
+                {(rpgState.bestSurvivalSec || 0) > 0 && (
+                  <div className="bg-[#CCFBF1] border-2 border-[#3B2F4A] rounded-2xl px-4 py-2.5 flex items-center justify-between">
+                    <span className="font-pixel text-[11px] text-[#0F766E]">REKOR BERTAHAN SURVIVAL TERBAIK</span>
+                    <span className="font-pixel text-sm text-[#3B2F4A] tabular-nums">
+                      {Math.floor((rpgState.bestSurvivalSec || 0) / 60)}:
+                      {String((rpgState.bestSurvivalSec || 0) % 60).padStart(2, '0')}
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {BOSS_TROPHIES.map((tr) => {
+                    const owned = (rpgState.bossTrophies || []).includes(tr.id);
+                    return (
+                      <div
+                        key={tr.id}
+                        className={`border-3 border-[#3B2F4A] rounded-2xl p-3.5 flex items-start gap-3 ${
+                          owned ? 'bg-[#FEF3C7]' : 'bg-white opacity-75'
+                        }`}
+                      >
+                        <div className="checkerboard-bg border-2 border-[#3B2F4A]/20 rounded-xl w-14 h-14 flex items-center justify-center shrink-0">
+                          {SPRITE_MAP[tr.spriteId] && (
+                            <PixelSpritePreview sprite={SPRITE_MAP[tr.spriteId]} scale={2} />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <h4 className="font-display font-bold text-sm truncate">{tr.name}</h4>
+                            {owned ? (
+                              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#64748B] font-semibold">Dari: {tr.bossName}</p>
+                          <p className="text-xs text-[#49639E] font-bold mt-1">{tr.bonusDesc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
