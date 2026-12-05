@@ -17,6 +17,7 @@ import { getResolvedMainQuest, PlayerRpgState } from '../game/rpgTypes';
 import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { drawKiraWithEquipment } from '../utils/kiraOverlayRenderer';
+import { drawLivingSprite } from '../utils/seasonMotion';
 import {
   DisplayOrientationMode,
   getOrientationShortLabel,
@@ -28,6 +29,7 @@ interface MarioWorldMapProps {
   selectedStage: StageId;
   customLevels?: Partial<Record<StageId, LevelConfig>>;
   isPortrait?: boolean;
+  isDeveloperMode?: boolean;
   orientationMode?: DisplayOrientationMode;
   onCycleOrientation?: () => void;
   onSelectStage: (stage: StageId) => void;
@@ -54,6 +56,7 @@ export function MarioWorldMap({
   selectedStage,
   customLevels,
   isPortrait = false,
+  isDeveloperMode = false,
   orientationMode = 'auto',
   onCycleOrientation,
   onSelectStage,
@@ -68,6 +71,13 @@ export function MarioWorldMap({
   onBackTitle,
 }: MarioWorldMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mapBoxRef = useRef<HTMLDivElement | null>(null);
+  const viewMetricsRef = useRef<{ w: number; h: number; padX: number; padY: number }>({
+    w: 800,
+    h: 450,
+    padX: 0,
+    padY: 0,
+  });
   const [hoveredStage, setHoveredStage] = useState<StageId | null>(null);
 
   const selectedRef = useRef(selectedStage);
@@ -78,6 +88,33 @@ export function MarioWorldMap({
   useEffect(() => {
     rpgRef.current = rpgState;
   }, [rpgState]);
+
+  useEffect(() => {
+    const box = mapBoxRef.current;
+    if (!box) return;
+    const syncSize = () => {
+      const rect = box.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const scale = Math.min(rect.width / 800, rect.height / 450);
+      const cw = Math.max(800, Math.round(rect.width / scale));
+      const ch = Math.max(450, Math.round(rect.height / scale));
+      viewMetricsRef.current = {
+        w: cw,
+        h: ch,
+        padX: Math.round((cw - 800) / 2),
+        padY: Math.round((ch - 450) / 2),
+      };
+      const c = canvasRef.current;
+      if (c && (c.width !== cw || c.height !== ch)) {
+        c.width = cw;
+        c.height = ch;
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -109,18 +146,19 @@ export function MarioWorldMap({
     let kiraX = NODE_COORDS[selectedRef.current].x;
     let kiraY = NODE_COORDS[selectedRef.current].y;
 
-    const drawSpr = (
+    const drawSprCentered = (
       ctx: CanvasRenderingContext2D,
       id: string,
       frame: number,
       x: number,
       y: number,
-      scale = 2
+      scale = 2,
+      t = 0
     ) => {
       const spr = SPRITE_MAP[id];
       if (!spr) return;
       const c = renderSpriteToCanvas(spr, frame, scale);
-      ctx.drawImage(c, Math.round(x - c.width / 2), Math.round(y - c.height));
+      drawLivingSprite(ctx, id, frame, x - c.width / 2, y - c.height, { scale, time: t });
     };
 
     const render = (now: number) => {
@@ -130,6 +168,11 @@ export function MarioWorldMap({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.imageSmoothingEnabled = false;
+          const W = canvas.width || 800;
+          const H = canvas.height || 450;
+          const padX = Math.round((W - 800) / 2);
+          const padY = Math.round((H - 450) / 2);
+
           const st = rpgRef.current;
           const target = NODE_COORDS[selectedRef.current];
 
@@ -139,29 +182,36 @@ export function MarioWorldMap({
           kiraX += dx * 0.14;
           kiraY += dy * 0.14;
 
+          const horizonY = Math.max(104, 104 + Math.round(padY * 0.55));
           const mapSky = ['#93C5FD', '#BAE6FD', '#DDF2FD', '#FEF3C7'];
+          const bandH = Math.ceil(horizonY / mapSky.length);
           mapSky.forEach((col, i) => {
             ctx.fillStyle = col;
-            ctx.fillRect(0, i * 26, 800, 27);
+            ctx.fillRect(0, i * bandH, W, bandH + 2);
           });
           ctx.fillStyle = '#FEF08A';
-          ctx.fillRect(710, 16, 30, 30);
+          ctx.fillRect(W - 90, 16, 30, 30);
           ctx.fillStyle = '#FFFFFF';
-          for (let i = 0; i < 4; i++) {
-            const cx = ((i * 220 + t * 10) % 880) - 60;
+          const cloudCount = Math.ceil(W / 220) + 1;
+          for (let i = 0; i < cloudCount; i++) {
+            const cx = ((i * 220 + t * 10) % (W + 80)) - 60;
             const cy = 22 + (i % 2) * 20;
             ctx.fillRect(Math.round(cx), cy + 6, 56, 12);
             ctx.fillRect(Math.round(cx + 12), cy - 4, 32, 12);
           }
 
           ctx.fillStyle = '#A7F3D0';
-          ctx.fillRect(0, 82, 800, 24);
-          ctx.fillRect(40, 70, 140, 14);
-          ctx.fillRect(320, 66, 180, 18);
-          ctx.fillRect(600, 72, 150, 12);
+          ctx.fillRect(0, horizonY - 22, W, 24);
+          ctx.fillRect(padX + 40, horizonY - 34, 140, 14);
+          ctx.fillRect(padX + 320, horizonY - 38, 180, 18);
+          ctx.fillRect(padX + 600, horizonY - 32, 150, 12);
 
           ctx.fillStyle = '#DCFCE7';
-          ctx.fillRect(0, 104, 800, 346);
+          ctx.fillRect(0, horizonY, W, Math.max(0, H - horizonY));
+
+          // Centered world elements inside padX / padY
+          ctx.save();
+          ctx.translate(padX, padY);
 
           ctx.fillStyle = '#BAE6FD';
           ctx.fillRect(285, 315, 110, 34);
@@ -174,10 +224,11 @@ export function MarioWorldMap({
           ctx.fillRect(55, 145, 165, 46);
           ctx.fillRect(435, 292, 185, 48);
           ctx.fillRect(585, 125, 175, 44);
-          drawSpr(ctx, 'lapangan_pohon_sakura', 0, 75, 170, 2);
-          drawSpr(ctx, 'lapangan_pohon_sakura', 0, 420, 155, 2);
-          drawSpr(ctx, 'lapangan_pohon_sakura', 0, 735, 345, 2);
-          drawSpr(ctx, 'lapangan_bangku', 0, 225, 345, 2);
+          const sprFrame = Math.floor(t * 2.5);
+          drawSprCentered(ctx, 'lapangan_pohon_sakura', sprFrame, 75, 170, 2, t);
+          drawSprCentered(ctx, 'lapangan_pohon_sakura', sprFrame, 420, 155, 2, t);
+          drawSprCentered(ctx, 'lapangan_pohon_sakura', sprFrame, 735, 345, 2, t);
+          drawSprCentered(ctx, 'lapangan_bangku', sprFrame, 225, 345, 2, t);
 
           for (let i = 0; i < STAGE_ORDER.length - 1; i++) {
             const a = NODE_COORDS[STAGE_ORDER[i]];
@@ -207,7 +258,7 @@ export function MarioWorldMap({
             ctx.lineWidth = isSelected ? 4 : 3;
             ctx.strokeRect(node.x - 28, node.y - 12, 56, 24);
 
-            drawSpr(ctx, node.icon, Math.floor(t * 2), node.x, node.y - 18, 2);
+            drawSprCentered(ctx, node.icon, Math.floor(t * 2.5), node.x, node.y - 18, 2, t);
 
             ctx.fillStyle = isSelected ? '#FDE047' : '#FFFDF9';
             ctx.fillRect(node.x - 56, node.y + 18, 112, 22);
@@ -220,19 +271,20 @@ export function MarioWorldMap({
             ctx.fillText(node.label, node.x, node.y + 33);
 
             if (done) {
-              drawSpr(ctx, 'item_bintang_siber', Math.floor(t * 4), node.x + 36, node.y - 6, 2);
+              drawSprCentered(ctx, 'item_bintang_siber', Math.floor(t * 4), node.x + 36, node.y - 6, 2, t);
             }
           }
 
           const anim = moving ? 1 + (Math.floor(t * 8) % 2) : 0;
           const bob = moving ? 0 : Math.sin(t * 4) * 2;
-          drawSpr(
+          drawSprCentered(
             ctx,
             'char_mochi',
             moving ? Math.floor(t * 6) % 2 : 0,
             kiraX - 36,
             kiraY + 4,
-            2
+            2,
+            t
           );
           drawKiraWithEquipment(ctx, anim, kiraX - 20, kiraY - 48 + bob, 2, dx < -2, {
             makeup: st.equippedMakeup,
@@ -253,6 +305,8 @@ export function MarioWorldMap({
           ctx.font = 'bold 11px Silkscreen, monospace';
           ctx.textAlign = 'center';
           ctx.fillText('MASUK', target.x, target.y - 84 + arrowBob);
+
+          ctx.restore();
         }
       }
       raf = requestAnimationFrame(render);
@@ -262,10 +316,17 @@ export function MarioWorldMap({
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const toWorldPoint = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 800;
-    const y = ((e.clientY - rect.top) / rect.height) * 450;
+    const m = viewMetricsRef.current;
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * m.w - m.padX,
+      y: ((e.clientY - rect.top) / rect.height) * m.h - m.padY,
+    };
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const { x, y } = toWorldPoint(e);
 
     for (const id of STAGE_ORDER) {
       const n = NODE_COORDS[id];
@@ -286,9 +347,7 @@ export function MarioWorldMap({
   };
 
   const handleCanvasMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 800;
-    const y = ((e.clientY - rect.top) / rect.height) * 450;
+    const { x, y } = toWorldPoint(e);
 
     let hit: StageId | null = null;
     for (const id of STAGE_ORDER) {
@@ -306,20 +365,14 @@ export function MarioWorldMap({
   const isUnlocked = rpgState.visitedStages.includes(selectedStage);
 
   return (
-    <div
-      className={`w-full mx-auto flex flex-col gap-2.5 ${
-        isPortrait
-          ? 'max-w-[440px] h-[calc(100dvh-1.5rem)] justify-between'
-          : 'max-w-5xl h-[calc(100dvh-1.5rem)] max-h-[680px]'
-      }`}
-    >
+    <div className="w-full h-full flex flex-col gap-2">
       {/* Compact Demo Top Bar (All Unique Icons) */}
       <div className="pixel-panel rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2">
           <button
             onClick={onBackTitle}
             className="pixel-btn min-h-[42px] bg-[#F3EDF7] px-3 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1"
-            title="Kembali ke Beranda Studio"
+            title="Kembali ke Beranda"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>BERANDA</span>
@@ -394,21 +447,24 @@ export function MarioWorldMap({
         </div>
       </div>
 
-      {/* Zero-Scroll Overworld Map Canvas */}
-      <div className="relative flex-1 min-h-0 pixel-panel rounded-3xl overflow-hidden bg-[#DCFCE7] flex items-center justify-center">
+      {/* Zero-Scroll Full-Bleed Overworld Map Canvas */}
+      <div
+        ref={mapBoxRef}
+        className="relative flex-1 min-h-0 pixel-panel rounded-3xl overflow-hidden bg-[#DCFCE7] flex items-center justify-center"
+      >
         <canvas
           ref={canvasRef}
           width={800}
           height={450}
           onClick={handleCanvasClick}
           onMouseMove={handleCanvasMove}
-          className={`w-full h-full object-contain block pixelated ${
+          className={`w-full h-full block pixelated ${
             hoveredStage ? 'cursor-pointer' : 'cursor-default'
           }`}
         />
       </div>
 
-      {/* Bottom Stage Action Strip (Inside Single Viewport) */}
+      {/* Bottom Stage Action Strip */}
       <div className="pixel-panel rounded-2xl px-3.5 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="min-w-0">
           <p className="font-pixel text-[10px] text-[#BE185D] truncate">
@@ -435,14 +491,16 @@ export function MarioWorldMap({
               ))}
             </div>
           )}
-          <button
-            onClick={onOpenEditor}
-            className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5"
-            title="Edit stage di Studio"
-          >
-            <Hammer className="w-4 h-4 text-[#0F766E]" />
-            <span>EDIT</span>
-          </button>
+          {isDeveloperMode && (
+            <button
+              onClick={onOpenEditor}
+              className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5"
+              title="Edit stage di Studio"
+            >
+              <Hammer className="w-4 h-4 text-[#0F766E]" />
+              <span>EDIT</span>
+            </button>
+          )}
           <button
             disabled={!isUnlocked}
             onClick={() => onEnterStage(selectedStage)}
@@ -456,3 +514,4 @@ export function MarioWorldMap({
     </div>
   );
 }
+

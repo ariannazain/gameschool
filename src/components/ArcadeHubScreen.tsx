@@ -31,6 +31,7 @@ interface ArcadeHubScreenProps {
   customWorlds: CustomWorldEntry[];
   arcadeRecords: ArcadeRecordStore;
   isPortrait?: boolean;
+  isDeveloperMode?: boolean;
   orientationMode?: DisplayOrientationMode;
   onCycleOrientation?: () => void;
   onPlayProject: (project: GameProjectEntry) => void;
@@ -50,6 +51,7 @@ export function ArcadeHubScreen({
   customWorlds,
   arcadeRecords,
   isPortrait = false,
+  isDeveloperMode = false,
   orientationMode = 'auto',
   onCycleOrientation,
   onPlayProject,
@@ -82,11 +84,7 @@ export function ArcadeHubScreen({
   }, [filter, projects, query]);
 
   return (
-    <div
-      className={`w-full mx-auto space-y-3 ${
-        isPortrait ? 'max-w-[440px]' : 'max-w-6xl'
-      }`}
-    >
+    <div className="w-full space-y-3">
       {/* Top Bar (Unique Icons, Short 1-2 Word Labels) */}
       <div className="pixel-panel rounded-2xl px-3.5 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -109,39 +107,43 @@ export function ArcadeHubScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => {
-              soundFX.interact();
-              onOpenImportCartridge();
-            }}
-            className="pixel-btn min-h-[44px] bg-[#BAE6FD] hover:bg-[#7DD3FC] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            title="Impor Kartrid Game"
-          >
-            <PackageOpen className="w-4 h-4 text-[#0369A1]" />
-            <span>IMPOR</span>
-          </button>
-          <button
-            onClick={() => {
-              soundFX.interact();
-              onReseedDemos();
-            }}
-            className="pixel-btn min-h-[44px] bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            title="Muat Ulang Demo Bawaan"
-          >
-            <RotateCcw className="w-4 h-4 text-[#B45309]" />
-            <span>DEMO</span>
-          </button>
-          <button
-            onClick={() => {
-              soundFX.interact();
-              onCreateNewGame();
-            }}
-            className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-3.5 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            title="Buat Game Baru"
-          >
-            <Wand2 className="w-4 h-4 text-[#0F766E]" />
-            <span>BUAT BARU</span>
-          </button>
+          {isDeveloperMode && (
+            <>
+              <button
+                onClick={() => {
+                  soundFX.interact();
+                  onOpenImportCartridge();
+                }}
+                className="pixel-btn min-h-[44px] bg-[#BAE6FD] hover:bg-[#7DD3FC] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title="Impor Kartrid Game"
+              >
+                <PackageOpen className="w-4 h-4 text-[#0369A1]" />
+                <span>IMPOR</span>
+              </button>
+              <button
+                onClick={() => {
+                  soundFX.interact();
+                  onReseedDemos();
+                }}
+                className="pixel-btn min-h-[44px] bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title="Muat Ulang Demo Bawaan"
+              >
+                <RotateCcw className="w-4 h-4 text-[#B45309]" />
+                <span>DEMO</span>
+              </button>
+              <button
+                onClick={() => {
+                  soundFX.interact();
+                  onCreateNewGame();
+                }}
+                className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-3.5 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title="Buat Game Baru"
+              >
+                <Wand2 className="w-4 h-4 text-[#0F766E]" />
+                <span>BUAT BARU</span>
+              </button>
+            </>
+          )}
           {onCycleOrientation && (
             <button
               onClick={onCycleOrientation}
@@ -197,27 +199,29 @@ export function ArcadeHubScreen({
         <div className="pixel-panel rounded-3xl p-8 bg-[#FFFDF9] text-center space-y-4">
           <Gamepad2 className="w-10 h-10 mx-auto text-[#7C3AED]" />
           <h2 className="font-display text-lg font-bold text-[#3B2F4A]">Belum Ada Game</h2>
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              onClick={onCreateNewGame}
-              className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-5 py-2.5 rounded-xl font-pixel text-xs inline-flex items-center gap-1.5"
-            >
-              <Wand2 className="w-4 h-4 text-[#0F766E]" />
-              <span>BUAT BARU</span>
-            </button>
-            <button
-              onClick={onReseedDemos}
-              className="pixel-btn min-h-[44px] bg-[#FEF3C7] hover:bg-[#FDE68A] px-5 py-2.5 rounded-xl font-pixel text-xs inline-flex items-center gap-1.5"
-            >
-              <RotateCcw className="w-4 h-4 text-[#B45309]" />
-              <span>MUAT DEMO</span>
-            </button>
-          </div>
+          {isDeveloperMode && (
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                onClick={onCreateNewGame}
+                className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-5 py-2.5 rounded-xl font-pixel text-xs inline-flex items-center gap-1.5"
+              >
+                <Wand2 className="w-4 h-4 text-[#0F766E]" />
+                <span>BUAT BARU</span>
+              </button>
+              <button
+                onClick={onReseedDemos}
+                className="pixel-btn min-h-[44px] bg-[#FEF3C7] hover:bg-[#FDE68A] px-5 py-2.5 rounded-xl font-pixel text-xs inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-4 h-4 text-[#B45309]" />
+                <span>MUAT DEMO</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div
           className={`grid gap-3.5 ${
-            isPortrait ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+            isPortrait ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
           }`}
         >
           {filteredProjects.map((proj) => {
@@ -287,28 +291,32 @@ export function ArcadeHubScreen({
                     <BookMarked className="w-3.5 h-3.5 text-[#7C3AED]" />
                     <span>SAMPUL</span>
                   </button>
-                  <button
-                    onClick={() => {
-                      soundFX.interact();
-                      onEditProject(proj);
-                    }}
-                    className="pixel-btn min-w-[44px] min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] rounded-xl flex items-center justify-center"
-                    title="Edit di Studio"
-                    aria-label="Edit Game"
-                  >
-                    <Hammer className="w-4 h-4 text-[#0F766E]" />
-                  </button>
-                  <button
-                    onClick={() => {
-                      soundFX.interact();
-                      onExportProjectCartridge(proj);
-                    }}
-                    className="pixel-btn min-w-[44px] min-h-[44px] bg-[#BAE6FD] hover:bg-[#7DD3FC] text-[#3B2F4A] rounded-xl flex items-center justify-center"
-                    title="Ekspor Kartrid Game"
-                    aria-label="Ekspor Kartrid"
-                  >
-                    <PackageCheck className="w-4 h-4 text-[#0369A1]" />
-                  </button>
+                  {isDeveloperMode && (
+                    <>
+                      <button
+                        onClick={() => {
+                          soundFX.interact();
+                          onEditProject(proj);
+                        }}
+                        className="pixel-btn min-w-[44px] min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] rounded-xl flex items-center justify-center"
+                        title="Edit di Studio"
+                        aria-label="Edit Game"
+                      >
+                        <Hammer className="w-4 h-4 text-[#0F766E]" />
+                      </button>
+                      <button
+                        onClick={() => {
+                          soundFX.interact();
+                          onExportProjectCartridge(proj);
+                        }}
+                        className="pixel-btn min-w-[44px] min-h-[44px] bg-[#BAE6FD] hover:bg-[#7DD3FC] text-[#3B2F4A] rounded-xl flex items-center justify-center"
+                        title="Ekspor Kartrid Game"
+                        aria-label="Ekspor Kartrid"
+                      >
+                        <PackageCheck className="w-4 h-4 text-[#0369A1]" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );

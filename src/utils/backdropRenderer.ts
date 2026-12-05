@@ -40,12 +40,15 @@ export function drawDetailedBackdrop(
   weatherId: WeatherId = 'surya',
   weatherSkyTint = 'rgba(0,0,0,0)',
   seasonId: SeasonId = 'semi',
-  cameraY = 0
+  cameraY = 0,
+  viewW = VIEWPORT_W,
+  viewH = VIEWPORT_H,
+  padY = 0
 ): void {
   if (level.isOutdoor) {
-    drawOutdoorBackdrop(ctx, level, cameraX, cameraY, time, weatherId, weatherSkyTint, seasonId);
+    drawOutdoorBackdrop(ctx, level, cameraX, cameraY, time, weatherId, weatherSkyTint, seasonId, viewW, viewH, padY);
   } else {
-    drawIndoorBackdrop(ctx, level, cameraX, cameraY, time, weatherId, weatherSkyTint, seasonId);
+    drawIndoorBackdrop(ctx, level, cameraX, cameraY, time, weatherId, weatherSkyTint, seasonId, viewW, viewH, padY);
   }
 }
 
@@ -57,13 +60,16 @@ function drawOutdoorBackdrop(
   time: number,
   weatherId: WeatherId,
   weatherSkyTint: string,
-  seasonId: SeasonId
+  seasonId: SeasonId,
+  viewW: number,
+  viewH: number,
+  padY: number
 ): void {
   // 1. Stepped Pixel-Art Sky Bands (Zenith -> Horizon), smoothly shifting deeper at high altitude
   const skyBands = 6;
   const isCustomFloor = Boolean(level.customTerrain);
   const hasEmptyFloor = isCustomFloor && (level.terrainTiles || []).length === 0;
-  const skyH = VIEWPORT_H;
+  const skyH = viewH;
   const bandH = Math.ceil(skyH / skyBands);
   const altitudeRatio = Math.min(1, Math.max(0, -cameraY / 1600));
 
@@ -105,12 +111,12 @@ function drawOutdoorBackdrop(
   for (let i = 0; i < skyBands; i++) {
     const ratio = i / (skyBands - 1);
     ctx.fillStyle = mixHex(zenithTarget, horizonTarget, ratio);
-    ctx.fillRect(0, i * bandH, VIEWPORT_W, bandH + 1);
+    ctx.fillRect(0, i * bandH, viewW, bandH + 1);
   }
 
   // Subtle weather sky wash
   ctx.fillStyle = weatherSkyTint;
-  ctx.fillRect(0, 0, VIEWPORT_W, skyH);
+  ctx.fillRect(0, 0, viewW, skyH);
 
   // 2. Twinkling Stars (visible in twilight Kabut Semar OR high up in the sky!)
   const starVisibility =
@@ -120,9 +126,9 @@ function drawOutdoorBackdrop(
         ? Math.min(1, (-cameraY - 220) / 700)
         : 0;
   if (starVisibility > 0.04) {
-    const starSpanX = VIEWPORT_W;
-    const starSpanY = 260;
-    for (let s = 0; s < 30; s++) {
+    const starSpanX = viewW;
+    const starSpanY = Math.max(260, Math.round(viewH * 0.62));
+    for (let s = 0; s < 34; s++) {
       const sx = posMod(s * 97 + 29 - cameraX * 0.04, starSpanX);
       const sy = posMod(s * 53 + 17 - cameraY * 0.06, starSpanY);
       const alpha = starVisibility * (0.4 + 0.55 * Math.sin(time * 3.2 + s * 1.3));
@@ -132,8 +138,8 @@ function drawOutdoorBackdrop(
   }
 
   // 3. Stepped Pixel Sun or Crescent Moon
-  const celestialX = Math.round(VIEWPORT_W * 0.78 - posMod(cameraX * 0.03, 140));
-  const celestialY = Math.round(66 - Math.max(-160, Math.min(260, cameraY * 0.04)));
+  const celestialX = Math.round(viewW * 0.78 - posMod(cameraX * 0.03, 140));
+  const celestialY = Math.round(66 + padY * 0.45 - Math.max(-160, Math.min(260, cameraY * 0.04)));
   if (weatherId === 'kabut_semar') {
     ctx.fillStyle = 'rgba(254, 240, 138, 0.20)';
     ctx.fillRect(celestialX - 24, celestialY - 24, 48, 48);
@@ -159,12 +165,12 @@ function drawOutdoorBackdrop(
   // Sunbeams during Bathara Surya or Panas
   if (weatherId === 'surya' || seasonId === 'panas') {
     ctx.fillStyle = seasonId === 'panas' ? 'rgba(253, 224, 71, 0.14)' : 'rgba(253, 224, 71, 0.11)';
-    for (let sx = 40; sx < VIEWPORT_W; sx += 230) {
+    for (let sx = 40; sx < viewW; sx += 230) {
       ctx.beginPath();
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx + 68, 0);
-      ctx.lineTo(sx + 165, VIEWPORT_H);
-      ctx.lineTo(sx + 48, VIEWPORT_H);
+      ctx.lineTo(sx + 165, viewH);
+      ctx.lineTo(sx + 48, viewH);
       ctx.closePath();
       ctx.fill();
     }
@@ -189,25 +195,27 @@ function drawOutdoorBackdrop(
         ? 'rgba(253, 186, 116, 0.65)'
         : 'rgba(186, 230, 253, 0.7)';
 
-  const cloudYWrap = 280;
+  const cloudYWrap = Math.max(280, Math.round(viewH * 0.65));
+  const cloudCols1 = Math.ceil(viewW / 240) + 2;
   for (let row = 0; row < 2; row++) {
-    const cy1 = posMod(44 + row * 135 - cameraY * 0.12, cloudYWrap) - 20;
-    for (let i = -1; i < 5; i++) {
+    const cy1 = posMod(44 + padY * 0.4 + row * 135 - cameraY * 0.12, cloudYWrap) - 20;
+    for (let i = -1; i < cloudCols1; i++) {
       const ox = i * 240 - posMod(cameraX * 0.1 + time * 7 + row * 95, 240);
       drawPixelCloud(ox, cy1 + (i % 2) * 24, 1, cloudShadow);
     }
   }
+  const cloudCols2 = Math.ceil(viewW / 310) + 2;
   for (let row = 0; row < 2; row++) {
-    const cy2 = posMod(102 + row * 150 - cameraY * 0.2, cloudYWrap) - 20;
-    for (let i = -1; i < 4; i++) {
+    const cy2 = posMod(102 + padY * 0.4 + row * 150 - cameraY * 0.2, cloudYWrap) - 20;
+    for (let i = -1; i < cloudCols2; i++) {
       const ox = i * 310 + 90 - posMod(cameraX * 0.18 + time * 11 + row * 130, 310);
       drawPixelCloud(ox, cy2 + (i % 2) * 20, 1.25, cloudShadow);
     }
   }
 
   // 5. Distant Mountain Ridges & Temple Silhouette (0.14x parallax X & Y)
-  const mountainShiftY = -cameraY * 0.16;
-  if (mountainShiftY < VIEWPORT_H + 60 && mountainShiftY > -420) {
+  const mountainShiftY = padY - cameraY * 0.16;
+  if (mountainShiftY < viewH + 60 && mountainShiftY > -420) {
     const farColor =
       weatherId === 'kabut_semar'
         ? '#9381C2'
@@ -217,7 +225,7 @@ function drawOutdoorBackdrop(
             ? mixHex(level.wallAccentColor, '#475569', 0.42)
             : mixHex(level.wallAccentColor, '#818CF8', 0.32);
     const ridgeSpan = 360;
-    for (let mx = -ridgeSpan; mx < VIEWPORT_W + ridgeSpan; mx += ridgeSpan) {
+    for (let mx = -ridgeSpan; mx < viewW + ridgeSpan; mx += ridgeSpan) {
       const ox = Math.round(mx - posMod(cameraX * 0.14, ridgeSpan));
       const baseM = Math.round(mountainShiftY);
       ctx.fillStyle = farColor;
@@ -234,8 +242,8 @@ function drawOutdoorBackdrop(
   }
 
   // 6. Midground Rolling Hills, Seasonal Foliage Canopy & School Fence (0.28x parallax)
-  const hillShiftY = -cameraY * 0.28;
-  if (hillShiftY < VIEWPORT_H + 60 && hillShiftY > -420) {
+  const hillShiftY = padY - cameraY * 0.28;
+  if (hillShiftY < viewH + 60 && hillShiftY > -420) {
     const hillPalette =
       seasonId === 'panas'
         ? { base: '#4ADE80', light: '#86EFAC', bushTop: '#FEF08A', bushBot: '#FACC15' }
@@ -248,7 +256,7 @@ function drawOutdoorBackdrop(
     const hillLight = weatherId === 'kabut_semar' ? '#6EE7B7' : hillPalette.light;
     const hillSpan = 280;
     const baseH = Math.round(hillShiftY);
-    for (let hx = -hillSpan; hx < VIEWPORT_W + hillSpan; hx += hillSpan) {
+    for (let hx = -hillSpan; hx < viewW + hillSpan; hx += hillSpan) {
       const ox = Math.round(hx - posMod(cameraX * 0.28, hillSpan));
       ctx.fillStyle = hillLight;
       ctx.fillRect(ox, baseH + 288, 230, 96);
@@ -268,20 +276,20 @@ function drawOutdoorBackdrop(
   }
 
   // Sub-ground cavern / deep atmosphere fill when camera pans below GROUND_Y
-  const groundScreenY = Math.round(GROUND_Y - cameraY);
-  if (groundScreenY < VIEWPORT_H && !hasEmptyFloor) {
+  const groundScreenY = Math.round(GROUND_Y - cameraY + padY);
+  if (groundScreenY < viewH && !hasEmptyFloor) {
     ctx.fillStyle = mixHex(level.floorAccentColor, '#3B2F4A', 0.25);
-    ctx.fillRect(0, Math.max(0, groundScreenY), VIEWPORT_W, VIEWPORT_H - Math.max(0, groundScreenY));
+    ctx.fillRect(0, Math.max(0, groundScreenY), viewW, viewH - Math.max(0, groundScreenY));
   }
 
   // 7. Distant Picket Fence / Horizon Trim right above ground (skip when full canvas has no floor)
-  if (!hasEmptyFloor && groundScreenY > 0 && groundScreenY < VIEWPORT_H + 30) {
+  if (!hasEmptyFloor && groundScreenY > 0 && groundScreenY < viewH + 30) {
     const fenceSpan = 48;
     const fOff = Math.round(posMod(cameraX * 0.52, fenceSpan));
     ctx.fillStyle = 'rgba(255, 253, 249, 0.72)';
-    ctx.fillRect(0, groundScreenY - 14, VIEWPORT_W, 3);
-    ctx.fillRect(0, groundScreenY - 6, VIEWPORT_W, 3);
-    for (let fx = -fenceSpan; fx < VIEWPORT_W + fenceSpan; fx += 24) {
+    ctx.fillRect(0, groundScreenY - 14, viewW, 3);
+    ctx.fillRect(0, groundScreenY - 6, viewW, 3);
+    for (let fx = -fenceSpan; fx < viewW + fenceSpan; fx += 24) {
       ctx.fillRect(fx - fOff, groundScreenY - 20, 6, 20);
     }
   }
@@ -290,9 +298,9 @@ function drawOutdoorBackdrop(
   if (weatherId !== 'dewi_sri' && seasonId !== 'hujan') {
     ctx.fillStyle = '#49639E';
     for (let b = 0; b < 3; b++) {
-      const bx = Math.round(posMod(b * 240 + time * 28 - cameraX * 0.12, VIEWPORT_W + 80) - 40);
+      const bx = Math.round(posMod(b * 240 + time * 28 - cameraX * 0.12, viewW + 80) - 40);
       const by = Math.round(
-        posMod(82 + b * 48 - cameraY * 0.15, VIEWPORT_H - 80) + Math.sin(time * 5 + b) * 3
+        posMod(82 + padY * 0.5 + b * 48 - cameraY * 0.15, Math.max(200, viewH - 80)) + Math.sin(time * 5 + b) * 3
       );
       const wing = Math.sin(time * 9 + b) > 0 ? -2 : 2;
       ctx.fillRect(bx, by, 4, 2);
@@ -310,49 +318,52 @@ function drawIndoorBackdrop(
   time: number,
   weatherId: WeatherId,
   weatherSkyTint: string,
-  seasonId: SeasonId
+  seasonId: SeasonId,
+  viewW: number,
+  viewH: number,
+  padY: number
 ): void {
   // 1. Infinite 2D Wall Base + Vertical/Horizontal Seamless Wallpaper Pattern
   const wallTop = level.skyColor;
   const wallMid = mixHex(level.skyColor, level.wallAccentColor, 0.35);
-  const splitY = Math.round(276 - cameraY);
+  const splitY = Math.round(276 - cameraY + padY);
   ctx.fillStyle = wallTop;
-  ctx.fillRect(0, 0, VIEWPORT_W, VIEWPORT_H);
-  if (splitY > 0 && splitY - 86 < VIEWPORT_H) {
+  ctx.fillRect(0, 0, viewW, viewH);
+  if (splitY > 0 && splitY - 86 < viewH) {
     ctx.fillStyle = wallMid;
-    ctx.fillRect(0, Math.max(0, splitY - 86), VIEWPORT_W, Math.min(86, VIEWPORT_H));
+    ctx.fillRect(0, Math.max(0, splitY - 86), viewW, Math.min(86, viewH));
   }
 
   const styleKey = level.backdropStyle || level.id;
   const patStep = 48;
   const patOffX = Math.round(posMod(cameraX * 0.55, patStep));
-  const patOffY = Math.round(posMod(cameraY * 0.55, patStep));
+  const patOffY = Math.round(posMod((cameraY - padY) * 0.55, patStep));
   if (styleKey === 'lab') {
     ctx.fillStyle = 'rgba(99, 132, 198, 0.10)';
-    for (let x = -patStep; x < VIEWPORT_W + patStep; x += patStep) {
-      ctx.fillRect(x - patOffX, 0, 2, VIEWPORT_H);
+    for (let x = -patStep; x < viewW + patStep; x += patStep) {
+      ctx.fillRect(x - patOffX, 0, 2, viewH);
     }
-    for (let y = -patStep; y < VIEWPORT_H + patStep; y += patStep) {
-      ctx.fillRect(0, y - patOffY, VIEWPORT_W, 2);
+    for (let y = -patStep; y < viewH + patStep; y += patStep) {
+      ctx.fillRect(0, y - patOffY, viewW, 2);
     }
     ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
-    for (let x = -patStep; x < VIEWPORT_W + patStep; x += patStep * 2) {
-      for (let y = -patStep; y < VIEWPORT_H + patStep; y += patStep * 2) {
+    for (let x = -patStep; x < viewW + patStep; x += patStep * 2) {
+      for (let y = -patStep; y < viewH + patStep; y += patStep * 2) {
         ctx.fillRect(x - patOffX - 2, y - patOffY - 2, 6, 6);
       }
     }
   } else if (styleKey === 'kantin') {
     ctx.fillStyle = 'rgba(251, 146, 60, 0.08)';
-    for (let x = -patStep; x < VIEWPORT_W + patStep; x += patStep) {
-      for (let y = -patStep; y < VIEWPORT_H + patStep; y += patStep) {
+    for (let x = -patStep; x < viewW + patStep; x += patStep) {
+      for (let y = -patStep; y < viewH + patStep; y += patStep) {
         ctx.fillRect(x - patOffX, y - patOffY, 22, 22);
         ctx.fillRect(x - patOffX + 24, y - patOffY + 24, 22, 22);
       }
     }
   } else {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-    for (let x = -patStep; x < VIEWPORT_W + patStep; x += patStep) {
-      ctx.fillRect(x - patOffX, 0, 18, VIEWPORT_H);
+    for (let x = -patStep; x < viewW + patStep; x += patStep) {
+      ctx.fillRect(x - patOffX, 0, 18, viewH);
     }
   }
 
@@ -361,17 +372,17 @@ function drawIndoorBackdrop(
   const floorBandSpan = 440;
   const lampSpan = 220;
   const lampOff = Math.round(posMod(cameraX * 0.55, lampSpan));
-  const minBand = Math.floor(cameraY / floorBandSpan);
-  const maxBand = Math.ceil((cameraY + VIEWPORT_H) / floorBandSpan);
+  const minBand = Math.floor((cameraY - padY) / floorBandSpan);
+  const maxBand = Math.ceil((cameraY - padY + viewH) / floorBandSpan);
 
   for (let band = minBand; band <= maxBand; band++) {
-    const bandTop = Math.round(band * floorBandSpan - cameraY);
+    const bandTop = Math.round(band * floorBandSpan - cameraY + padY);
     ctx.fillStyle = level.wallAccentColor;
-    ctx.fillRect(0, bandTop, VIEWPORT_W, 24);
+    ctx.fillRect(0, bandTop, viewW, 24);
     ctx.fillStyle = trimDark;
-    ctx.fillRect(0, bandTop + 24, VIEWPORT_W, 5);
+    ctx.fillRect(0, bandTop + 24, viewW, 5);
 
-    for (let lx = -lampSpan; lx < VIEWPORT_W + lampSpan; lx += lampSpan) {
+    for (let lx = -lampSpan; lx < viewW + lampSpan; lx += lampSpan) {
       const px = lx - lampOff + 100;
       ctx.fillStyle = '#49639E';
       ctx.fillRect(px + 13, bandTop + 24, 2, 16);
@@ -405,7 +416,7 @@ function drawIndoorBackdrop(
   // 3. Distant Background Windows showing live sky tint + sunbeams
   const winSpan = 340;
   const winOff = Math.round(posMod(cameraX * 0.55, winSpan));
-  const winBaseY = Math.round(76 - cameraY * 0.65);
+  const winBaseY = Math.round(76 + padY - cameraY * 0.65);
   const windowSky =
     weatherId === 'kabut_semar'
       ? '#6D5B97'
@@ -416,8 +427,8 @@ function drawIndoorBackdrop(
           : seasonId === 'panas'
             ? '#7DD3FC'
             : '#BAE6FD';
-  if (winBaseY < VIEWPORT_H + 40 && winBaseY > -180) {
-    for (let wx = -winSpan; wx < VIEWPORT_W + winSpan; wx += winSpan) {
+  if (winBaseY < viewH + 40 && winBaseY > -180) {
+    for (let wx = -winSpan; wx < viewW + winSpan; wx += winSpan) {
       const x = wx - winOff + 48;
       ctx.fillStyle = '#C6996E';
       ctx.fillRect(x, winBaseY, 68, 92);
@@ -445,27 +456,27 @@ function drawIndoorBackdrop(
   // 4. Wainscoting Lower Wall Panels + Architectural Pillars
   const isCustomFloor = Boolean(level.customTerrain);
   const hasEmptyFloor = isCustomFloor && (level.terrainTiles || []).length === 0;
-  const wallBottom = Math.round((isCustomFloor ? VIEWPORT_H : GROUND_Y) - cameraY);
-  const wainscotTop = Math.round(276 - cameraY);
-  if (wallBottom > wainscotTop && wainscotTop < VIEWPORT_H) {
+  const wallBottom = Math.round((isCustomFloor ? viewH : GROUND_Y + padY) - cameraY);
+  const wainscotTop = Math.round(276 - cameraY + padY);
+  if (wallBottom > wainscotTop && wainscotTop < viewH) {
     ctx.fillStyle = level.wallAccentColor;
-    ctx.fillRect(0, wainscotTop, VIEWPORT_W, wallBottom - wainscotTop);
+    ctx.fillRect(0, wainscotTop, viewW, wallBottom - wainscotTop);
     ctx.fillStyle = mixHex(level.wallAccentColor, '#FFFFFF', 0.5);
-    ctx.fillRect(0, wainscotTop - 4, VIEWPORT_W, 5);
+    ctx.fillRect(0, wainscotTop - 4, viewW, 5);
     ctx.fillStyle = trimDark;
-    ctx.fillRect(0, wainscotTop + 1, VIEWPORT_W, 3);
+    ctx.fillRect(0, wainscotTop + 1, viewW, 3);
   }
 
   const panelSpan = 160;
   const pOff = Math.round(posMod(cameraX * 0.55, panelSpan));
-  for (let px = -panelSpan; px < VIEWPORT_W + panelSpan; px += panelSpan) {
+  for (let px = -panelSpan; px < viewW + panelSpan; px += panelSpan) {
     const x = px - pOff;
     ctx.fillStyle = mixHex(level.wallAccentColor, '#FFFFFF', 0.25);
-    ctx.fillRect(x, 0, 14, VIEWPORT_H);
+    ctx.fillRect(x, 0, 14, viewH);
     ctx.fillStyle = 'rgba(59, 47, 74, 0.10)';
-    ctx.fillRect(x + 14, 0, 3, VIEWPORT_H);
+    ctx.fillRect(x + 14, 0, 3, viewH);
 
-    if (wainscotTop < VIEWPORT_H && wainscotTop + 90 > 0) {
+    if (wainscotTop < viewH && wainscotTop + 90 > 0) {
       ctx.fillStyle = mixHex(level.wallAccentColor, '#3B2F4A', 0.08);
       ctx.fillRect(x + 26, wainscotTop + 16, 120, 74);
       ctx.fillStyle = mixHex(level.wallAccentColor, '#FFFFFF', 0.22);
@@ -473,13 +484,13 @@ function drawIndoorBackdrop(
     }
   }
 
-  const groundScreenY = Math.round(GROUND_Y - cameraY);
-  if (!hasEmptyFloor && groundScreenY > 0 && groundScreenY < VIEWPORT_H + 20) {
+  const groundScreenY = Math.round(GROUND_Y - cameraY + padY);
+  if (!hasEmptyFloor && groundScreenY > 0 && groundScreenY < viewH + 20) {
     ctx.fillStyle = trimDark;
-    ctx.fillRect(0, groundScreenY - 10, VIEWPORT_W, 10);
+    ctx.fillRect(0, groundScreenY - 10, viewW, 10);
   }
 
   // Apply subtle weather tint indoors (e.g. twilight glow near windows)
   ctx.fillStyle = weatherSkyTint;
-  ctx.fillRect(0, 0, VIEWPORT_W, VIEWPORT_H);
+  ctx.fillRect(0, 0, viewW, viewH);
 }

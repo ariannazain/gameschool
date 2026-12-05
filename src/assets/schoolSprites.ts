@@ -1,6 +1,7 @@
 import { PixelSpriteDef } from './pixelPalette';
 import { CHARACTER_SPRITES } from './characterSprites';
 import { BIOME_SPRITES } from './biomeSprites';
+import { generateMotionFrame2 } from './spriteMotionGen';
 
 // ==================== 1. RUANG KELAS ====================
 
@@ -1162,7 +1163,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Platform pijakan & tempat meletakkan buku',
     interactiveHint: 'Bisa dinaiki & diperiksa untuk catatan kelas',
-    frames: [KELAS_MEJA],
+    frames: [KELAS_MEJA, generateMotionFrame2(KELAS_MEJA, 'wood_glint')],
   },
   {
     id: 'kelas_kursi',
@@ -1170,7 +1171,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Properti kursi kayu di samping meja siswa',
     interactiveHint: 'Pijakan rendah di ruang kelas',
-    frames: [KELAS_KURSI],
+    frames: [KELAS_KURSI, generateMotionFrame2(KELAS_KURSI, 'wood_glint')],
   },
   {
     id: 'kelas_papan_tulis',
@@ -1178,7 +1179,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Papan tulis kapur dengan pesan keselamatan digital',
     interactiveHint: 'Baca petunjuk misi privasi kelas',
-    frames: [KELAS_PAPAN_TULIS],
+    frames: [KELAS_PAPAN_TULIS, generateMotionFrame2(KELAS_PAPAN_TULIS, 'screen_glow')],
   },
   {
     id: 'kelas_jam_dinding',
@@ -1186,7 +1187,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Hiasan dinding penunjuk waktu belajar',
     interactiveHint: 'Mengingatkan batas waktu layar sehat',
-    frames: [KELAS_JAM],
+    frames: [KELAS_JAM, generateMotionFrame2(KELAS_JAM, 'clock_tick')],
   },
   {
     id: 'kelas_loker',
@@ -1194,7 +1195,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Loker warna pastel tempat menyimpan barang pribadi',
     interactiveHint: 'Periksa loker untuk menjaga barang rahasia',
-    frames: [KELAS_LOKER],
+    frames: [KELAS_LOKER, generateMotionFrame2(KELAS_LOKER, 'prop_shimmer')],
   },
   {
     id: 'kelas_rak_buku',
@@ -1202,7 +1203,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Platform tinggi berisi buku cerita anak',
     interactiveHint: 'Dapat dipanjat untuk meraih Bintang Siber',
-    frames: [KELAS_RAK_BUKU],
+    frames: [KELAS_RAK_BUKU, generateMotionFrame2(KELAS_RAK_BUKU, 'prop_shimmer')],
   },
   {
     id: 'kelas_jendela',
@@ -1210,7 +1211,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Jendela kelas cerah dengan tirai biru langit',
     interactiveHint: 'Menyinari ruang kelas dengan cahaya pagi',
-    frames: [KELAS_JENDELA],
+    frames: [KELAS_JENDELA, generateMotionFrame2(KELAS_JENDELA, 'window_shimmer')],
   },
   {
     id: 'kelas_tanaman',
@@ -1218,7 +1219,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Dekorasi pot tanaman hijau berbunga sakura',
     interactiveHint: 'Hiasan sudut meja guru yang asri',
-    frames: [KELAS_TANAMAN],
+    frames: [KELAS_TANAMAN, generateMotionFrame2(KELAS_TANAMAN, 'breeze_foliage')],
   },
   {
     id: 'kelas_kotak_rahasia',
@@ -1226,7 +1227,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kelas',
     role: 'Objek Misi Utama · Pemilah Data Pribadi vs Publik',
     interactiveHint: 'Tekan Periksa untuk memulai Misi Privasi Data',
-    frames: [KELAS_KOTAK_RAHASIA],
+    frames: [KELAS_KOTAK_RAHASIA, generateMotionFrame2(KELAS_KOTAK_RAHASIA, 'prop_shimmer')],
   },
 
   // Lapangan
@@ -1236,7 +1237,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Gerbang bata pastel tempat Ayah & Ibu mengantar Kira',
     interactiveHint: 'Awal perjalanan Kira di halaman sekolah',
-    frames: [LAPANGAN_GERBANG],
+    frames: [LAPANGAN_GERBANG, generateMotionFrame2(LAPANGAN_GERBANG, 'stone_glint')],
   },
   {
     id: 'lapangan_pohon_sakura',
@@ -1244,7 +1245,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Pohon rindang berbunga merah muda pastel',
     interactiveHint: 'Memberi keteduhan di sepanjang lapangan',
-    frames: [LAPANGAN_POHON_SAKURA],
+    frames: [LAPANGAN_POHON_SAKURA, generateMotionFrame2(LAPANGAN_POHON_SAKURA, 'breeze_foliage')],
   },
   {
     id: 'lapangan_perosotan',
@@ -1252,7 +1253,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Arena bermain & platform pijakan taman',
     interactiveHint: 'Naiki tangga perosotan untuk melompat lebih tinggi',
-    frames: [LAPANGAN_PEROSOTAN],
+    frames: [LAPANGAN_PEROSOTAN, generateMotionFrame2(LAPANGAN_PEROSOTAN, 'prop_shimmer')],
   },
   {
     id: 'lapangan_ayunan',
@@ -1260,7 +1261,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Ayunan taman bermain dengan papan pijakan',
     interactiveHint: 'Dapat dinaiki untuk mengumpulkan bintang di udara',
-    frames: [LAPANGAN_AYUNAN],
+    frames: [LAPANGAN_AYUNAN, generateMotionFrame2(LAPANGAN_AYUNAN, 'swing_motion')],
   },
   {
     id: 'lapangan_ring_basket',
@@ -1268,7 +1269,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Fasilitas olahraga lapangan & pantulan tinggi',
     interactiveHint: 'Target lompatan tinggi di lapangan',
-    frames: [LAPANGAN_RING_BASKET],
+    frames: [LAPANGAN_RING_BASKET, generateMotionFrame2(LAPANGAN_RING_BASKET, 'swing_motion')],
   },
   {
     id: 'lapangan_tiang_bendera',
@@ -1276,7 +1277,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Tiang bendera merah putih di tengah lapangan',
     interactiveHint: 'Tanda kehormatan upacara sekolah',
-    frames: [LAPANGAN_TIANG_BENDERA],
+    frames: [LAPANGAN_TIANG_BENDERA, generateMotionFrame2(LAPANGAN_TIANG_BENDERA, 'flag_wave')],
   },
   {
     id: 'lapangan_bangku',
@@ -1284,7 +1285,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Tempat duduk istirahat & pijakan rendah',
     interactiveHint: 'Tempat Ren duduk menunggu Kira',
-    frames: [LAPANGAN_BANGKU],
+    frames: [LAPANGAN_BANGKU, generateMotionFrame2(LAPANGAN_BANGKU, 'wood_glint')],
   },
   {
     id: 'lapangan_keran_air',
@@ -1292,7 +1293,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Keran air minum bersih di tepi lapangan',
     interactiveHint: 'Pulihkan energi saat bermain di lapangan',
-    frames: [LAPANGAN_KERAN],
+    frames: [LAPANGAN_KERAN, generateMotionFrame2(LAPANGAN_KERAN, 'water_drip')],
   },
   {
     id: 'lapangan_perisai_terminal',
@@ -1300,7 +1301,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lapangan',
     role: 'Objek Misi Utama · Pembuat Mantra Kata Sandi Kuat',
     interactiveHint: 'Tekan Periksa untuk merakit Perisai Kata Sandi',
-    frames: [LAPANGAN_PERISAI],
+    frames: [LAPANGAN_PERISAI, generateMotionFrame2(LAPANGAN_PERISAI, 'screen_glow')],
   },
 
   // Kantin
@@ -1310,7 +1311,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Konter penjual makanan sehat dengan kanopi pastel',
     interactiveHint: 'Bagian atas kanopi dapat dijadikan pijakan',
-    frames: [KANTIN_KONTER],
+    frames: [KANTIN_KONTER, generateMotionFrame2(KANTIN_KONTER, 'flag_wave')],
   },
   {
     id: 'kantin_vending',
@@ -1318,7 +1319,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Mesin minuman otomatis ramah anak',
     interactiveHint: 'Tekan Periksa untuk memilih minuman segar',
-    frames: [KANTIN_VENDING],
+    frames: [KANTIN_VENDING, generateMotionFrame2(KANTIN_VENDING, 'screen_glow')],
   },
   {
     id: 'kantin_papan_menu',
@@ -1326,7 +1327,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Daftar menu makanan & minuman kantin',
     interactiveHint: 'Menampilkan jajanan sehat hari ini',
-    frames: [KANTIN_PAPAN_MENU],
+    frames: [KANTIN_PAPAN_MENU, generateMotionFrame2(KANTIN_PAPAN_MENU, 'screen_glow')],
   },
   {
     id: 'kantin_meja_makan',
@@ -1334,7 +1335,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Meja makan bersama di area kantin',
     interactiveHint: 'Berfungsi sebagai platform lompat di kantin',
-    frames: [KANTIN_MEJA_MAKAN],
+    frames: [KANTIN_MEJA_MAKAN, generateMotionFrame2(KANTIN_MEJA_MAKAN, 'wood_glint')],
   },
   {
     id: 'kantin_bento',
@@ -1342,7 +1343,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Item makanan siang bergizi untuk anak',
     interactiveHint: 'Ambil untuk menambah poin Bintang Siber',
-    frames: [KANTIN_BENTO],
+    frames: [KANTIN_BENTO, generateMotionFrame2(KANTIN_BENTO, 'food_steam')],
   },
   {
     id: 'kantin_susu',
@@ -1350,7 +1351,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Item minuman susu stroberi pastel',
     interactiveHint: 'Mengembalikan semangat & skor bonus',
-    frames: [KANTIN_SUSU],
+    frames: [KANTIN_SUSU, generateMotionFrame2(KANTIN_SUSU, 'food_steam')],
   },
   {
     id: 'kantin_jus',
@@ -1358,7 +1359,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Item minuman jus jeruk segar dengan sedotan',
     interactiveHint: 'Item koleksi segar di meja kantin',
-    frames: [KANTIN_JUS],
+    frames: [KANTIN_JUS, generateMotionFrame2(KANTIN_JUS, 'food_steam')],
   },
   {
     id: 'kantin_kios_phishing',
@@ -1366,7 +1367,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Kantin',
     role: 'Objek Misi Utama · Jebakan Hadiah Palsu',
     interactiveHint: 'Gunakan Lensa Siber untuk membongkar tipuan hadiah!',
-    frames: [KANTIN_KIOS_PHISH],
+    frames: [KANTIN_KIOS_PHISH, generateMotionFrame2(KANTIN_KIOS_PHISH, 'screen_glow')],
   },
 
   // Lab Komputer
@@ -1376,7 +1377,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lab',
     role: 'Meja kerja komputer dengan laci biru pastel',
     interactiveHint: 'Platform utama di ruang Lab Komputer',
-    frames: [LAB_MEJA_KOMPUTER],
+    frames: [LAB_MEJA_KOMPUTER, generateMotionFrame2(LAB_MEJA_KOMPUTER, 'prop_shimmer')],
   },
   {
     id: 'lab_monitor_pc',
@@ -1392,7 +1393,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lab',
     role: 'Kursi biru pastel beroda di depan meja PC',
     interactiveHint: 'Properti kursi individu di lab komputer',
-    frames: [LAB_KURSI_PUTAR],
+    frames: [LAB_KURSI_PUTAR, generateMotionFrame2(LAB_KURSI_PUTAR, 'prop_shimmer')],
   },
   {
     id: 'lab_rak_server',
@@ -1408,7 +1409,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lab',
     role: 'Papan informasi aturan emas bermain internet',
     interactiveHint: 'Baca 3 aturan kebaikan digital di lab',
-    frames: [LAB_PAPAN_JADWAL],
+    frames: [LAB_PAPAN_JADWAL, generateMotionFrame2(LAB_PAPAN_JADWAL, 'screen_glow')],
   },
   {
     id: 'lab_proyektor',
@@ -1416,7 +1417,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lab',
     role: 'Layar presentasi pelajaran TIK anak',
     interactiveHint: 'Menampilkan ikon hati & keamanan siber',
-    frames: [LAB_PROYEKTOR],
+    frames: [LAB_PROYEKTOR, generateMotionFrame2(LAB_PROYEKTOR, 'screen_glow')],
   },
   {
     id: 'lab_kaktus',
@@ -1424,7 +1425,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Lab',
     role: 'Hiasan kaktus mungil penyerap lelah mata',
     interactiveHint: 'Dekorasi individu di atas meja lab',
-    frames: [LAB_KAKTUS],
+    frames: [LAB_KAKTUS, generateMotionFrame2(LAB_KAKTUS, 'breeze_foliage')],
   },
   {
     id: 'lab_stasiun_hati',
@@ -1442,7 +1443,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Tile lantai rumput mint & tanah hangat 16x16',
     interactiveHint: 'Pijakan dasar area luar ruangan',
-    frames: [TILE_RUMPUT],
+    frames: [TILE_RUMPUT, generateMotionFrame2(TILE_RUMPUT, 'grass_tile')],
   },
   {
     id: 'tile_lantai_kayu',
@@ -1450,7 +1451,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Tile lantai papan kayu ruang kelas 16x16',
     interactiveHint: 'Pijakan dasar ruang kelas',
-    frames: [TILE_KAYU],
+    frames: [TILE_KAYU, generateMotionFrame2(TILE_KAYU, 'wood_glint')],
   },
   {
     id: 'tile_lantai_keramik',
@@ -1458,7 +1459,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Tile lantai keramik bersih kantin & lab 16x16',
     interactiveHint: 'Pijakan dasar kantin & lab komputer',
-    frames: [TILE_KERAMIK],
+    frames: [TILE_KERAMIK, generateMotionFrame2(TILE_KERAMIK, 'stone_glint')],
   },
   {
     id: 'tile_blok_tanya',
@@ -1474,7 +1475,7 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Blok platform melayang gaya platformer klasik',
     interactiveHint: 'Bisa dipijak untuk melintasi rintangan',
-    frames: [TILE_BLOK_BATA],
+    frames: [TILE_BLOK_BATA, generateMotionFrame2(TILE_BLOK_BATA, 'stone_glint')],
   },
   {
     id: 'item_bintang_siber',
@@ -1894,6 +1895,24 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
         '.OOOOOOOOOOOOOOOOOOOO.',
         '......................',
       ],
+      generateMotionFrame2([
+        '.OOOOOOOOOOOOOOOOOOOO.',
+        'OMMMMMMMMMMMMMMMMMMMMO',
+        'OMOOOOOOOOOOOOOOOOOOMO',
+        'OMOCCCCCCCCCCCCCCCCOMO',
+        'OMOCYYYCBBBBCPPPCCCOMO',
+        'OMOCYYYCBBBBCPPPCCCOMO',
+        'OMOCCCCCCCCCCCCCCCCOMO',
+        'OMOCPPPCGGGGCOYYCCCOMO',
+        'OMOCPPPCGGGGCOYYCCCOMO',
+        'OMOCCCCCCCCCCCCCCCCOMO',
+        'OMOCWWWCLLLLCCBBCCCOMO',
+        'OMOCCCCCCCCCCCCCCCCOMO',
+        'OMOOOOOOOOOOOOOOOOOOMO',
+        'OMMMMMMMMMMMMMMMMMMMMO',
+        '.OOOOOOOOOOOOOOOOOOOO.',
+        '......................',
+      ], 'screen_glow'),
     ],
   },
   {
@@ -1927,6 +1946,30 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
         '..................................',
         '..................................',
       ],
+      generateMotionFrame2([
+        '.OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO.',
+        'OWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWO',
+        'OWOOKKKOOKKKOOKKKOOKKKOOKKKOOKKKWO',
+        'OWOWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWO',
+        'OWOOKKKOOKKKOOKKKOOKKKOOKKKOOKKKWO',
+        'OWOWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWO',
+        'OWOOKKKOOKKKOOKKKOOKKKOOKKKOOKKKWO',
+        'OWO..............................O',
+        'OWO..............................O',
+        'OWO..............................O',
+        'OWO..............................O',
+        'OWO..............................O',
+        'OWO..............................O',
+        'OWO.............OOOO.............O',
+        'OWO............OWKKWO............O',
+        'OWO............OKWWKO............O',
+        'OWO............OWKKWO............O',
+        'OWO.............OOOO.............O',
+        'OOO..............................O',
+        '..................................',
+        '..................................',
+        '..................................',
+      ], 'flag_wave'),
     ],
   },
   {
@@ -2054,6 +2097,26 @@ export const SCHOOL_SPRITES: PixelSpriteDef[] = [
         '....OOOOOOOO....',
         '................',
       ],
+      generateMotionFrame2([
+        '......OOOO......',
+        '.....OKKKKO.....',
+        '......OKKO......',
+        '..OO..OKKO..OO..',
+        '.OGGO.OKKO.OBBO.',
+        '..OO..OOOO..OO..',
+        '.OOOOOOOOOOOOOO.',
+        'OWWWWWWWWWWWWWWO',
+        'OWCCCCCCCCCCCCWO',
+        '.OOOOOOOOOOOOOO.',
+        '......OKKO......',
+        '......OKkO......',
+        '......OKKO......',
+        '......OKkO......',
+        '.....OOKKOO.....',
+        '....OKKKKKKO....',
+        '....OOOOOOOO....',
+        '................',
+      ], 'water_drip'),
     ],
   },
   {
@@ -2717,7 +2780,7 @@ export const CULTURAL_SPRITES: PixelSpriteDef[] = [
     category: 'Kerajinan',
     role: 'Properti tari klasik yang menebarkan gelombang sakura hangat',
     interactiveHint: 'Menambah jangkauan serangan kombo tari',
-    frames: [WPN_KIPAS_CENDANA],
+    frames: [WPN_KIPAS_CENDANA, generateMotionFrame2(WPN_KIPAS_CENDANA, 'weapon_sparkle')],
   },
   {
     id: 'wpn_selendang_bayu',
@@ -2733,7 +2796,7 @@ export const CULTURAL_SPRITES: PixelSpriteDef[] = [
     category: 'Kerajinan',
     role: 'Tongkat tari teratai dengan gelombang air menenangkan',
     interactiveHint: 'Memberi bonus EXP meditasi saat dipakai',
-    frames: [WPN_TONGKAT_TERATAI],
+    frames: [WPN_TONGKAT_TERATAI, generateMotionFrame2(WPN_TONGKAT_TERATAI, 'weapon_sparkle')],
   },
   {
     id: 'wpn_keris_cahaya',

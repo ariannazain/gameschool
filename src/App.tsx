@@ -39,6 +39,7 @@ import { GameCoverScreen } from './components/GameCoverScreen';
 import { ArcadeHubScreen } from './components/ArcadeHubScreen';
 import { CartridgeModal } from './components/CartridgeModal';
 import { FeatureSearchModal } from './components/FeatureSearchModal';
+import { DeveloperGateModal } from './components/DeveloperGateModal';
 import { PixelArtEditorModal } from './components/PixelArtEditorModal';
 import { QuestLogModal } from './components/QuestLogModal';
 import { FastTravelMapModal } from './components/FastTravelMapModal';
@@ -51,9 +52,12 @@ import { KiraEquippedPreview } from './components/KiraEquippedPreview';
 import {
   DisplayOrientationMode,
   StudioFeatureId,
+  WorkspaceRole,
   getNextOrientationMode,
   loadOrientationMode,
+  loadWorkspaceRole,
   saveOrientationMode,
+  saveWorkspaceRole,
   useResolvedOrientation,
 } from './utils/studioNavigation';
 import { soundFX } from './audio/chiptune';
@@ -139,6 +143,9 @@ export default function App() {
     loadOrientationMode()
   );
   const { isPortrait, isDesktopViewport } = useResolvedOrientation(orientationMode);
+  const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole>(() => loadWorkspaceRole());
+  const isDeveloperMode = workspaceRole === 'developer';
+  const [showDevGateModal, setShowDevGateModal] = useState(false);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showDirectPixelModal, setShowDirectPixelModal] = useState(false);
   const [editorDeepLink, setEditorDeepLink] = useState<{
@@ -217,6 +224,31 @@ export default function App() {
     const t = setTimeout(() => setToastMsg(null), 3200);
     return () => clearTimeout(t);
   }, [toastMsg]);
+
+  useEffect(() => {
+    if (!isDeveloperMode && (view === 'EDITOR' || view === 'GALLERY' || view === 'PARENT_PORTAL')) {
+      setView('TITLE');
+    }
+  }, [isDeveloperMode, view]);
+
+  const switchToDeveloperMode = useCallback(() => {
+    saveWorkspaceRole('developer');
+    setWorkspaceRole('developer');
+    setShowDevGateModal(false);
+    showToast('Workspace Developer aktif');
+  }, [showToast]);
+
+  const switchToGamerMode = useCallback(() => {
+    saveWorkspaceRole('gamer');
+    setWorkspaceRole('gamer');
+    setShowDevGateModal(false);
+    setShowDirectPixelModal(false);
+    setCartridgeModal(null);
+    setView((prev) =>
+      prev === 'EDITOR' || prev === 'GALLERY' || prev === 'PARENT_PORTAL' ? 'TITLE' : prev
+    );
+    showToast('Mode Gamer aktif');
+  }, [showToast]);
 
   const toggleMute = () => {
     const next = !muted;
@@ -853,54 +885,72 @@ export default function App() {
     [showToast]
   );
 
-  const handleSelectFeature = useCallback((featureId: StudioFeatureId) => {
-    soundFX.interact();
-    switch (featureId) {
-      case 'studio_create':
-        setEditorCustomWorldId(null);
-        setEditorDeepLink({ tab: 'palette', openTemplate: false, nonce: Date.now() });
-        setView('EDITOR');
-        break;
-      case 'arcade_play':
-        setView('ARCADE');
-        break;
-      case 'demo_story':
-        setView('WORLD_MAP');
-        break;
-      case 'pixel_art':
-        setShowDirectPixelModal(true);
-        break;
-      case 'import_cartridge':
-        setCartridgeModal({ mode: 'import' });
-        break;
-      case 'asset_gallery':
-        setView('GALLERY');
-        break;
-      case 'studio_projects':
-        setEditorDeepLink({ tab: 'projects', openTemplate: false, nonce: Date.now() });
-        setView('EDITOR');
-        break;
-      case 'studio_rules':
-        setEditorDeepLink({ tab: 'rules', openTemplate: false, nonce: Date.now() });
-        setView('EDITOR');
-        break;
-      case 'studio_theme':
-        setEditorDeepLink({ tab: 'theme', openTemplate: false, nonce: Date.now() });
-        setView('EDITOR');
-        break;
-      case 'studio_template':
-        setEditorCustomWorldId(null);
-        setEditorDeepLink({ tab: 'palette', openTemplate: true, nonce: Date.now() });
-        setView('EDITOR');
-        break;
-      case 'parent_info':
-        setView('PARENT_PORTAL');
-        break;
-    }
-  }, []);
+  const handleSelectFeature = useCallback(
+    (featureId: StudioFeatureId) => {
+      soundFX.interact();
+      const devOnlyFeatures: StudioFeatureId[] = [
+        'studio_create',
+        'pixel_art',
+        'import_cartridge',
+        'asset_gallery',
+        'studio_projects',
+        'studio_rules',
+        'studio_theme',
+        'studio_template',
+        'parent_info',
+      ];
+      if (!isDeveloperMode && devOnlyFeatures.includes(featureId)) {
+        setShowDevGateModal(true);
+        return;
+      }
+      switch (featureId) {
+        case 'studio_create':
+          setEditorCustomWorldId(null);
+          setEditorDeepLink({ tab: 'palette', openTemplate: false, nonce: Date.now() });
+          setView('EDITOR');
+          break;
+        case 'arcade_play':
+          setView('ARCADE');
+          break;
+        case 'demo_story':
+          setView('WORLD_MAP');
+          break;
+        case 'pixel_art':
+          setShowDirectPixelModal(true);
+          break;
+        case 'import_cartridge':
+          setCartridgeModal({ mode: 'import' });
+          break;
+        case 'asset_gallery':
+          setView('GALLERY');
+          break;
+        case 'studio_projects':
+          setEditorDeepLink({ tab: 'projects', openTemplate: false, nonce: Date.now() });
+          setView('EDITOR');
+          break;
+        case 'studio_rules':
+          setEditorDeepLink({ tab: 'rules', openTemplate: false, nonce: Date.now() });
+          setView('EDITOR');
+          break;
+        case 'studio_theme':
+          setEditorDeepLink({ tab: 'theme', openTemplate: false, nonce: Date.now() });
+          setView('EDITOR');
+          break;
+        case 'studio_template':
+          setEditorCustomWorldId(null);
+          setEditorDeepLink({ tab: 'palette', openTemplate: true, nonce: Date.now() });
+          setView('EDITOR');
+          break;
+        case 'parent_info':
+          setView('PARENT_PORTAL');
+          break;
+      }
+    },
+    [isDeveloperMode]
+  );
 
   const anyOverlayOpen =
-    activeModal !== 'none' || showSearchModal || showDirectPixelModal;
+    activeModal !== 'none' || showSearchModal || showDirectPixelModal || showDevGateModal;
   const activeCustomWorld = activeCustomWorldId
     ? customWorlds.find((w) => w.id === activeCustomWorldId) || null
     : null;
@@ -908,15 +958,15 @@ export default function App() {
     ? gameProjects.find((p) => p.id === activeProjectId) || null
     : null;
 
-  const isSingleViewportScreen = view === 'TITLE' || view === 'WORLD_MAP';
+  const isSingleViewportScreen = view === 'TITLE' || view === 'WORLD_MAP' || view === 'PLAYING';
   const simulatedPortraitFrame = isDesktopViewport && isPortrait;
 
   return (
     <div
-      className={`bg-[#FFF9F0] text-[#3B2F4A] flex flex-col justify-center ${
+      className={`bg-[#FFF9F0] text-[#3B2F4A] flex flex-col ${
         isSingleViewportScreen
-          ? 'h-[100dvh] overflow-hidden px-2.5 py-2.5 sm:px-5 sm:py-3'
-          : 'min-h-screen px-2.5 py-3 md:px-6 md:py-4'
+          ? 'h-[100dvh] overflow-hidden p-1.5 sm:p-2.5'
+          : 'min-h-[100dvh] p-2 sm:p-3.5'
       }`}
     >
       {toastMsg && (
@@ -929,8 +979,12 @@ export default function App() {
       <main
         className={`w-full mx-auto ${
           simulatedPortraitFrame
-            ? 'max-w-[464px] border-3 border-[#3B2F4A]/20 rounded-[28px] p-2 bg-[#FFF4E0]/45 shadow-inner'
-            : ''
+            ? isSingleViewportScreen
+              ? 'max-w-[464px] flex-1 min-h-0 flex flex-col border-3 border-[#3B2F4A]/20 rounded-[28px] p-2 bg-[#FFF4E0]/45 shadow-inner'
+              : 'max-w-[464px] border-3 border-[#3B2F4A]/20 rounded-[28px] p-2 bg-[#FFF4E0]/45 shadow-inner'
+            : isSingleViewportScreen
+              ? 'flex-1 min-h-0 flex flex-col'
+              : ''
         }`}
       >
         {view === 'TITLE' && (
@@ -938,10 +992,16 @@ export default function App() {
             muted={muted}
             isPortrait={isPortrait}
             orientationMode={orientationMode}
+            isDeveloperMode={isDeveloperMode}
             projectCount={gameProjects.length}
             worldCount={customWorlds.length}
             onSelectFeature={handleSelectFeature}
             onOpenSearch={() => setShowSearchModal(true)}
+            onOpenDeveloperGate={() => {
+              soundFX.interact();
+              setShowDevGateModal(true);
+            }}
+            onSwitchToGamer={switchToGamerMode}
             onCycleOrientation={cycleOrientationMode}
             onToggleMute={toggleMute}
           />
@@ -953,6 +1013,7 @@ export default function App() {
             selectedStage={activeStage}
             customLevels={customLevels}
             isPortrait={isPortrait}
+            isDeveloperMode={isDeveloperMode}
             orientationMode={orientationMode}
             onCycleOrientation={cycleOrientationMode}
             onSelectStage={(st) => setActiveStage(st)}
@@ -964,6 +1025,7 @@ export default function App() {
             onOpenCraft={() => setActiveModal('craft')}
             onOpenLegend={() => setActiveModal('legend')}
             onOpenEditor={() => {
+              if (!isDeveloperMode) return;
               soundFX.interact();
               setEditorCustomWorldId(null);
               setEditorDeepLink({ tab: 'palette', openTemplate: false, nonce: Date.now() });
@@ -979,6 +1041,7 @@ export default function App() {
             customWorlds={customWorlds}
             arcadeRecords={arcadeRecords}
             isPortrait={isPortrait}
+            isDeveloperMode={isDeveloperMode}
             orientationMode={orientationMode}
             onCycleOrientation={cycleOrientationMode}
             onPlayProject={(proj) => {
@@ -990,16 +1053,22 @@ export default function App() {
             }}
             onOpenProjectCover={(proj) => handleOpenGameProjectCover(proj, 'ARCADE')}
             onEditProject={(proj) => {
+              if (!isDeveloperMode) return;
               soundFX.interact();
               setEditorCustomWorldId(proj.stages[0]?.worldId || null);
               setEditorDeepLink({ tab: 'palette', openTemplate: false, nonce: Date.now() });
               setView('EDITOR');
             }}
-            onExportProjectCartridge={(proj) =>
-              setCartridgeModal({ mode: 'export', project: proj })
-            }
-            onOpenImportCartridge={() => setCartridgeModal({ mode: 'import' })}
+            onExportProjectCartridge={(proj) => {
+              if (!isDeveloperMode) return;
+              setCartridgeModal({ mode: 'export', project: proj });
+            }}
+            onOpenImportCartridge={() => {
+              if (!isDeveloperMode) return;
+              setCartridgeModal({ mode: 'import' });
+            }}
             onCreateNewGame={() => {
+              if (!isDeveloperMode) return;
               soundFX.interact();
               setEditorCustomWorldId(null);
               setEditorDeepLink({ tab: 'palette', openTemplate: true, nonce: Date.now() });
@@ -1016,16 +1085,21 @@ export default function App() {
             customWorlds={customWorlds}
             arcadeRecord={arcadeRecords[activeProject.id]}
             isPortrait={isPortrait}
+            isDeveloperMode={isDeveloperMode}
             orientationMode={orientationMode}
             onCycleOrientation={cycleOrientationMode}
             onPlayStageIndex={(idx) => handlePlayProjectStage(activeProject, idx)}
             onEditProject={() => {
+              if (!isDeveloperMode) return;
               soundFX.interact();
               setEditorCustomWorldId(activeProject.stages[0]?.worldId || null);
               setEditorDeepLink({ tab: 'projects', openTemplate: false, nonce: Date.now() });
               setView('EDITOR');
             }}
-            onExportCartridge={(proj) => setCartridgeModal({ mode: 'export', project: proj })}
+            onExportCartridge={(proj) => {
+              if (!isDeveloperMode) return;
+              setCartridgeModal({ mode: 'export', project: proj });
+            }}
             onBack={() => {
               setActiveProjectId(null);
               setView(coverOriginView === 'WORLD_MAP' ? 'WORLD_MAP' : 'ARCADE');
@@ -1062,6 +1136,7 @@ export default function App() {
             rpgState={rpgState}
             muted={muted}
             isPortrait={isPortrait}
+            isDeveloperMode={isDeveloperMode}
             orientationMode={orientationMode}
             onCycleOrientation={cycleOrientationMode}
             externalPaused={anyOverlayOpen || Boolean(campaignStageClear) || Boolean(campaignVictory)}
@@ -1084,6 +1159,7 @@ export default function App() {
             onOpenCraft={() => setActiveModal('craft')}
             onOpenLegend={() => setActiveModal('legend')}
             onOpenEditor={() => {
+              if (!isDeveloperMode) return;
               soundFX.interact();
               setEditorCustomWorldId(activeCustomWorldId);
               setEditorDeepLink({ tab: 'palette', openTemplate: false, nonce: Date.now() });
@@ -1111,7 +1187,7 @@ export default function App() {
           />
         )}
 
-        {view === 'EDITOR' && (
+        {view === 'EDITOR' && isDeveloperMode && (
           <EnvironmentEditor
             initialStage={activeStage}
             customLevels={customLevels}
@@ -1169,11 +1245,12 @@ export default function App() {
             onSaveNpcOverride={handleSaveNpcOverride}
             onSaveMainQuest={handleSaveMainQuest}
             onSaveSideQuest={handleSaveSideQuest}
+            onSwitchToGamer={switchToGamerMode}
             onBack={() => setView('TITLE')}
           />
         )}
 
-        {view === 'GALLERY' && (
+        {view === 'GALLERY' && isDeveloperMode && (
           <AssetGallery
             isPortrait={isPortrait}
             orientationMode={orientationMode}
@@ -1194,7 +1271,7 @@ export default function App() {
           />
         )}
 
-        {view === 'PARENT_PORTAL' && (
+        {view === 'PARENT_PORTAL' && isDeveloperMode && (
           <ParentPortal
             completedCount={rpgState.completedStages.length}
             level={rpgState.level}
@@ -1401,7 +1478,7 @@ export default function App() {
         </div>
       )}
 
-      {cartridgeModal && (
+      {cartridgeModal && isDeveloperMode && (
         <CartridgeModal
           mode={cartridgeModal.mode}
           project={cartridgeModal.mode === 'export' ? cartridgeModal.project : undefined}
@@ -1414,12 +1491,13 @@ export default function App() {
 
       {showSearchModal && (
         <FeatureSearchModal
+          isDeveloperMode={isDeveloperMode}
           onSelectFeature={handleSelectFeature}
           onClose={() => setShowSearchModal(false)}
         />
       )}
 
-      {showDirectPixelModal && (
+      {showDirectPixelModal && isDeveloperMode && (
         <PixelArtEditorModal
           sprites={customSprites}
           onSaveSprite={(sp) => {
@@ -1431,6 +1509,13 @@ export default function App() {
             showToast('Sprite dihapus.');
           }}
           onClose={() => setShowDirectPixelModal(false)}
+        />
+      )}
+
+      {showDevGateModal && (
+        <DeveloperGateModal
+          onSuccess={switchToDeveloperMode}
+          onClose={() => setShowDevGateModal(false)}
         />
       )}
     </div>

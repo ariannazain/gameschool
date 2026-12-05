@@ -1,4 +1,5 @@
 import { PixelSpriteDef } from './pixelPalette';
+import { generateMotionFrame2 } from './spriteMotionGen';
 
 // ==================== BIOME TILES (16 x 16) ====================
 
@@ -1764,7 +1765,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Bioma',
     role: 'Blok tanah coklat alami untuk gua, bukit, & pijakan Mario',
     interactiveHint: 'Bisa disusun bertingkat di Grid 48×48',
-    frames: [TILE_DIRT],
+    frames: [TILE_DIRT, generateMotionFrame2(TILE_DIRT, 'wood_glint')],
   },
   {
     id: 'tile_desert',
@@ -1772,7 +1773,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Bioma',
     role: 'Blok pasir hangat gurun untuk lanskap piramida & oase',
     interactiveHint: 'Cocok dipadukan dengan Pohon Kelapa & Bos Naga Pasir',
-    frames: [TILE_DESERT],
+    frames: [TILE_DESERT, generateMotionFrame2(TILE_DESERT, 'sand_drift')],
   },
   {
     id: 'tile_forest',
@@ -1780,7 +1781,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Bioma',
     role: 'Lantai tanah hutan berlumut yang berubah warna tiap musim',
     interactiveHint: 'Adaptif terhadap 4 musim',
-    frames: [TILE_FOREST],
+    frames: [TILE_FOREST, generateMotionFrame2(TILE_FOREST, 'grass_tile')],
   },
   {
     id: 'tile_wood',
@@ -1788,7 +1789,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Bioma',
     role: 'Papan kayu kokoh untuk jembatan di atas jurang & sungai',
     interactiveHint: 'Aman dipijak di atas air atau jurang',
-    frames: [TILE_WOOD],
+    frames: [TILE_WOOD, generateMotionFrame2(TILE_WOOD, 'wood_glint')],
   },
   {
     id: 'tile_stone_mario',
@@ -1796,7 +1797,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Bioma',
     role: 'Blok batu abu-abu bergaya klasik untuk kastil & benteng',
     interactiveHint: 'Susun vertikal atau horizontal sesuka hati',
-    frames: [TILE_STONE_MARIO],
+    frames: [TILE_STONE_MARIO, generateMotionFrame2(TILE_STONE_MARIO, 'stone_glint')],
   },
   {
     id: 'tile_waterfall',
@@ -1830,7 +1831,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Platform rumput rimbun melayang yang beradaptasi mengikuti 4 musim',
     interactiveHint: 'Pijakan aman berwarna segar di udara!',
-    frames: [PLATFORM_RUMPUT],
+    frames: [PLATFORM_RUMPUT, generateMotionFrame2(PLATFORM_RUMPUT, 'grass_tile')],
   },
   {
     id: 'platform_lantai',
@@ -1838,7 +1839,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Platform lantai papan halus dengan penyangga kokoh untuk bangunan bertingkat',
     interactiveHint: 'Cocok untuk membuat tingkat ruangan & menara!',
-    frames: [PLATFORM_LANTAI],
+    frames: [PLATFORM_LANTAI, generateMotionFrame2(PLATFORM_LANTAI, 'wood_glint')],
   },
   {
     id: 'platform_tanah',
@@ -1846,7 +1847,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Platform tebing tanah alami gaya game petualangan klasik',
     interactiveHint: 'Susun bertangga untuk jalur pendakian seru!',
-    frames: [PLATFORM_TANAH],
+    frames: [PLATFORM_TANAH, generateMotionFrame2(PLATFORM_TANAH, 'wood_glint')],
   },
   {
     id: 'platform_air',
@@ -2136,7 +2137,7 @@ export const BIOME_SPRITES: PixelSpriteDef[] = [
     category: 'Platformer',
     role: 'Pijakan kayu yang bisa ditembus dari bawah saat melompat naik',
     interactiveHint: 'Lompat dari bawah untuk langsung mendarat di atasnya!',
-    frames: [PLATFORM_SATU_ARAH_1],
+    frames: [PLATFORM_SATU_ARAH_1, generateMotionFrame2(PLATFORM_SATU_ARAH_1, 'oneway_pulse')],
   },
   {
     id: 'platform_rapuh',

@@ -52,6 +52,48 @@ export function resolveSeasonForLevel(level: LevelConfig, elapsedSec: number): S
   return SEASON_ORDER[idx] || 'semi';
 }
 
+const FIXED_TILE_IDS = new Set([
+  'tile_tanah_rumput',
+  'tile_lantai_kelas',
+  'tile_ubin_kantin',
+  'tile_lantai_lab',
+  'tile_batu_candi',
+  'tile_dirt',
+  'tile_desert',
+  'tile_forest',
+  'tile_wood',
+  'tile_stone_mario',
+  'tile_blok_bata',
+  'tile_blok_tanya',
+  'platform_rumput',
+  'platform_lantai',
+  'platform_tanah',
+  'platform_satu_arah',
+  'platform_rumput_gerak',
+]);
+
+export type SpriteMotionKind = 'sway' | 'bob' | 'breathe' | 'none';
+
+export function getSpriteMotionKind(spriteId: string): SpriteMotionKind {
+  if (FOLIAGE_SWAY_IDS.has(spriteId) || spriteId === 'item_bendera_finish' || spriteId === 'lapangan_tiang_bendera') {
+    return 'sway';
+  }
+  if (FIXED_TILE_IDS.has(spriteId)) {
+    return 'none';
+  }
+  if (
+    spriteId.startsWith('item_') ||
+    spriteId.startsWith('wpn_') ||
+    spriteId.startsWith('mat_') ||
+    spriteId === 'kantin_susu' ||
+    spriteId === 'kantin_apel' ||
+    spriteId === 'env_portal_candi'
+  ) {
+    return 'bob';
+  }
+  return 'breathe';
+}
+
 export interface LivingSpriteOptions {
   flipX?: boolean;
   scale?: number;
@@ -79,20 +121,33 @@ export function drawLivingSprite(
   const canvas = renderSpriteToCanvas(spr, frameIdx, scale, seasonId, adapt);
   const w = canvas.width;
   const h = canvas.height;
-  const drawY = y + (opts.bobY ?? 0);
+  const motion = getSpriteMotionKind(spriteId);
+  const phase = x * 0.017 + y * 0.011;
 
-  const doesSway = isFoliageSwaySprite(spriteId);
-  const sway = doesSway
+  const autoBob = motion === 'bob' && opts.bobY === undefined
+    ? Math.sin(time * 3.4 + phase) * 2.2
+    : 0;
+  const drawY = y + (opts.bobY ?? 0) + autoBob;
+
+  const sway = motion === 'sway'
     ? Math.sin(time * 2.3 + x * 0.015) * 0.042 + (opts.swayImpulse ?? 0)
     : 0;
+  const breatheScaleY = motion === 'breathe'
+    ? 1 + Math.sin(time * 2.8 + phase) * 0.022
+    : 1;
 
-  if (opts.flipX || Math.abs(sway) > 0.001) {
+  if (opts.flipX || Math.abs(sway) > 0.001 || Math.abs(breatheScaleY - 1) > 0.001) {
     ctx.save();
-    if (doesSway) {
+    if (motion === 'sway') {
       // Anchor sway at bottom center so trunk stays planted while canopy sways gently
       ctx.translate(Math.round(x + w / 2), Math.round(drawY + h));
       ctx.transform(1, 0, sway, 1, 0, 0);
       if (opts.flipX) ctx.scale(-1, 1);
+      ctx.drawImage(canvas, Math.round(-w / 2), -h);
+    } else if (Math.abs(breatheScaleY - 1) > 0.001) {
+      // Anchor gentle idle breathing at bottom center so feet/base stay grounded
+      ctx.translate(Math.round(x + w / 2), Math.round(drawY + h));
+      ctx.scale(opts.flipX ? -1 : 1, breatheScaleY);
       ctx.drawImage(canvas, Math.round(-w / 2), -h);
     } else {
       ctx.translate(Math.round(x + w), Math.round(drawY));
@@ -114,21 +169,27 @@ export function drawTerrainGrid(
   time: number,
   seasonId: SeasonId = 'semi',
   cameraY = 0,
-  zoom = 1
+  zoom = 1,
+  canvasW = VIEWPORT_W,
+  canvasH = VIEWPORT_H,
+  padX = 0,
+  padY = 0
 ): void {
   const safeZoom = Math.max(0.25, zoom);
   const tiles = level.terrainTiles || [];
-  const minGx = Math.floor(cameraX / TILE_GRID_SIZE) - 1;
-  const maxGx = Math.ceil((cameraX + VIEWPORT_W / safeZoom) / TILE_GRID_SIZE) + 1;
-  const minGy = Math.floor(cameraY / TILE_GRID_SIZE) - 1;
-  const maxGy = Math.ceil((cameraY + VIEWPORT_H / safeZoom) / TILE_GRID_SIZE) + 1;
+  const worldLeft = cameraX - padX / safeZoom;
+  const worldTop = cameraY - padY / safeZoom;
+  const minGx = Math.floor(worldLeft / TILE_GRID_SIZE) - 1;
+  const maxGx = Math.ceil((worldLeft + canvasW / safeZoom) / TILE_GRID_SIZE) + 1;
+  const minGy = Math.floor(worldTop / TILE_GRID_SIZE) - 1;
+  const maxGy = Math.ceil((worldTop + canvasH / safeZoom) / TILE_GRID_SIZE) + 1;
 
   for (let i = 0; i < tiles.length; i++) {
     const t = tiles[i];
     if (t.gx < minGx || t.gx > maxGx || t.gy < minGy || t.gy > maxGy) continue;
 
-    const screenX = Math.round(t.gx * TILE_GRID_SIZE - cameraX);
-    const screenY = Math.round(t.gy * TILE_GRID_SIZE - cameraY);
+    const screenX = Math.round(t.gx * TILE_GRID_SIZE - cameraX + padX);
+    const screenY = Math.round(t.gy * TILE_GRID_SIZE - cameraY + padY);
 
     if (t.tileType === 'waterfall' || t.tileType === 'water' || t.tileType === 'fire') {
       const sprId = getTerrainTileSpriteId(t.tileType);
@@ -162,7 +223,8 @@ export function drawTerrainGrid(
     const spriteId = getTerrainTileSpriteId(t.tileType);
     const spr = SPRITE_MAP[spriteId];
     if (spr) {
-      const c = renderSpriteToCanvas(spr, 0, PIXEL_SCALE, seasonId, isSeasonAdaptedSprite(spriteId));
+      const tileFrame = Math.floor(time * 2.5) % Math.max(1, spr.frames.length);
+      const c = renderSpriteToCanvas(spr, tileFrame, PIXEL_SCALE, seasonId, isSeasonAdaptedSprite(spriteId));
       ctx.drawImage(c, screenX, screenY, TILE_GRID_SIZE, TILE_GRID_SIZE);
     } else {
       ctx.fillStyle = level.floorAccentColor;

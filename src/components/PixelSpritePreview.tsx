@@ -30,13 +30,15 @@ export function PixelSpritePreview({
   const dims = getSpriteDimensions(sprite.frames[activeFrame]);
   const src = spriteToDataUrl(sprite, activeFrame, 1);
 
+  const isLiveAnimated = animate && frameOverride === undefined;
+
   return (
     <img
       src={src}
       alt={sprite.name}
       width={dims.width * scale}
       height={dims.height * scale}
-      className={`pixelated select-none ${className}`}
+      className={`pixelated select-none ${isLiveAnimated ? 'pixel-motion-live' : ''} ${className}`}
       style={{
         width: dims.width * scale,
         height: dims.height * scale,

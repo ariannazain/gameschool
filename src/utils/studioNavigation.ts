@@ -16,8 +16,55 @@ import {
 
 export type DisplayOrientationMode = 'auto' | 'landscape' | 'portrait';
 export type ResolvedOrientation = 'landscape' | 'portrait';
+export type WorkspaceRole = 'gamer' | 'developer';
 
 const ORIENTATION_STORAGE_KEY = 'rinjani_orientation_mode_v1';
+const WORKSPACE_ROLE_STORAGE_KEY = 'rinjani_workspace_role_v1';
+const DEV_PIN_STORAGE_KEY = 'rinjani_dev_pin_v1';
+export const DEFAULT_DEV_PIN = '1234';
+
+export function loadWorkspaceRole(): WorkspaceRole {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_ROLE_STORAGE_KEY);
+    if (raw === 'developer' || raw === 'gamer') return raw;
+  } catch {
+    // Ignore storage read failure
+  }
+  return 'gamer';
+}
+
+export function saveWorkspaceRole(role: WorkspaceRole) {
+  try {
+    localStorage.setItem(WORKSPACE_ROLE_STORAGE_KEY, role);
+  } catch {
+    // Ignore storage write failure
+  }
+}
+
+export function loadDeveloperPin(): string {
+  try {
+    const raw = localStorage.getItem(DEV_PIN_STORAGE_KEY);
+    if (raw && raw.trim().length >= 4) return raw.trim();
+  } catch {
+    // Ignore storage read failure
+  }
+  return DEFAULT_DEV_PIN;
+}
+
+export function saveDeveloperPin(nextPin: string): string {
+  const cleaned = nextPin.replace(/\D/g, '').slice(0, 6);
+  const valid = cleaned.length >= 4 ? cleaned : DEFAULT_DEV_PIN;
+  try {
+    localStorage.setItem(DEV_PIN_STORAGE_KEY, valid);
+  } catch {
+    // Ignore storage write failure
+  }
+  return valid;
+}
+
+export function verifyDeveloperPin(input: string): boolean {
+  return input.trim() === loadDeveloperPin();
+}
 
 export function loadOrientationMode(): DisplayOrientationMode {
   try {
@@ -108,6 +155,7 @@ export interface StudioFeatureItem {
   bgClass: string;
   iconColorClass: string;
   primaryHome?: boolean;
+  developerOnly?: boolean;
 }
 
 /**
@@ -125,6 +173,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     bgClass: 'bg-[#CCFBF1] hover:bg-[#99F6E4]',
     iconColorClass: 'text-[#0F766E]',
     primaryHome: true,
+    developerOnly: true,
   },
   {
     id: 'arcade_play',
@@ -136,6 +185,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     bgClass: 'bg-[#FDE047] hover:bg-[#FACC15]',
     iconColorClass: 'text-[#3B2F4A]',
     primaryHome: true,
+    developerOnly: false,
   },
   {
     id: 'demo_story',
@@ -147,6 +197,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     bgClass: 'bg-[#FFE4EC] hover:bg-[#FFCDD9]',
     iconColorClass: 'text-[#BE185D]',
     primaryHome: true,
+    developerOnly: false,
   },
   {
     id: 'pixel_art',
@@ -158,6 +209,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     bgClass: 'bg-[#EDE9FE] hover:bg-[#DDD6FE]',
     iconColorClass: 'text-[#6D28D9]',
     primaryHome: true,
+    developerOnly: true,
   },
   {
     id: 'import_cartridge',
@@ -169,6 +221,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     bgClass: 'bg-[#BAE6FD] hover:bg-[#7DD3FC]',
     iconColorClass: 'text-[#0369A1]',
     primaryHome: true,
+    developerOnly: true,
   },
   {
     id: 'asset_gallery',
@@ -180,6 +233,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     bgClass: 'bg-[#FEF3C7] hover:bg-[#FDE68A]',
     iconColorClass: 'text-[#B45309]',
     primaryHome: true,
+    developerOnly: true,
   },
   {
     id: 'studio_projects',
@@ -190,6 +244,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     icon: Layers,
     bgClass: 'bg-[#FCE7F3] hover:bg-[#FBCFE8]',
     iconColorClass: 'text-[#DB2777]',
+    developerOnly: true,
   },
   {
     id: 'studio_rules',
@@ -200,6 +255,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     icon: SlidersHorizontal,
     bgClass: 'bg-[#FFEDD5] hover:bg-[#FED7AA]',
     iconColorClass: 'text-[#C2410C]',
+    developerOnly: true,
   },
   {
     id: 'studio_theme',
@@ -210,6 +266,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     icon: Music,
     bgClass: 'bg-[#E0F2FE] hover:bg-[#BAE6FD]',
     iconColorClass: 'text-[#0284C7]',
+    developerOnly: true,
   },
   {
     id: 'studio_template',
@@ -220,6 +277,7 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     icon: Wand2,
     bgClass: 'bg-[#DCFCE7] hover:bg-[#BBF7D0]',
     iconColorClass: 'text-[#15803D]',
+    developerOnly: true,
   },
   {
     id: 'parent_info',
@@ -230,7 +288,9 @@ export const STUDIO_FEATURES: StudioFeatureItem[] = [
     icon: ShieldCheck,
     bgClass: 'bg-[#F3EDF7] hover:bg-[#E7DDF0]',
     iconColorClass: 'text-[#49639E]',
+    developerOnly: true,
   },
 ];
 
 export const PRIMARY_HOME_FEATURES = STUDIO_FEATURES.filter((f) => f.primaryHome);
+export const GAMER_HOME_FEATURES = STUDIO_FEATURES.filter((f) => !f.developerOnly);

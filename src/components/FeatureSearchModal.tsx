@@ -7,11 +7,13 @@ import {
 import { soundFX } from '../audio/chiptune';
 
 interface FeatureSearchModalProps {
+  isDeveloperMode?: boolean;
   onSelectFeature: (id: StudioFeatureId) => void;
   onClose: () => void;
 }
 
 export function FeatureSearchModal({
+  isDeveloperMode = false,
   onSelectFeature,
   onClose,
 }: FeatureSearchModalProps) {
@@ -30,16 +32,19 @@ export function FeatureSearchModal({
   }, [onClose]);
 
   const results = useMemo(() => {
+    const allowed = isDeveloperMode
+      ? STUDIO_FEATURES
+      : STUDIO_FEATURES.filter((item) => !item.developerOnly);
     const q = query.trim().toLowerCase();
-    if (!q) return STUDIO_FEATURES;
-    return STUDIO_FEATURES.filter(
+    if (!q) return allowed;
+    return allowed.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.hint.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
         item.keywords.some((kw) => kw.includes(q))
     );
-  }, [query]);
+  }, [isDeveloperMode, query]);
 
   return (
     <div

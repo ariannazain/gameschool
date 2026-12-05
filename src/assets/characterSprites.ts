@@ -1,5 +1,22 @@
 import { PixelSpriteDef } from './pixelPalette';
 
+function buildNpcIdleFrame2(base: string[]): string[] {
+  return base.map((row, rIdx) => {
+    // Kedipan mata ramah & aksen napas lembut pada bagian badan
+    if (row.includes('EW') || row.includes('EE') || row.includes('BEW')) {
+      return row
+        .replace(/OEW/g, 'OOO')
+        .replace(/OEES/g, 'OOSS')
+        .replace(/BEW/g, 'BOO')
+        .replace(/EE/g, 'OO');
+    }
+    if (rIdx >= 14 && rIdx <= 19) {
+      return row.replace(/OSS/g, 'OO ');
+    }
+    return row;
+  }).map((r) => r.replace(/ /g, '.'));
+}
+
 // Kira (7 tahun, seragam musim panas Jepang: sera-fuku lengan pendek putih + kerah biru pastel + pita sakura + rok lipit biru)
 // Grid: 20 x 24
 const KIRA_IDLE: string[] = [
@@ -1432,7 +1449,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Orang Tua · Pendamping Belajar',
     interactiveHint: 'Menyambut Kira & muncul di Portal Orang Tua',
-    frames: [IBU_IDLE],
+    frames: [IBU_IDLE, buildNpcIdleFrame2(IBU_IDLE)],
   },
   {
     id: 'char_ayah',
@@ -1440,7 +1457,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Orang Tua · Penjaga Gerbang Sekolah',
     interactiveHint: 'Mengantar Kira & mendukung aturan keamanan siber',
-    frames: [AYAH_IDLE],
+    frames: [AYAH_IDLE, buildNpcIdleFrame2(AYAH_IDLE)],
   },
   {
     id: 'npc_guru_hana',
@@ -1448,7 +1465,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Wali Kelas 1-A · Pemberi Side Mission Kelas',
     interactiveHint: 'Ajak ngobrol untuk Misi Sampingan Buku Cerita!',
-    frames: [GURU_HANA_IDLE],
+    frames: [GURU_HANA_IDLE, buildNpcIdleFrame2(GURU_HANA_IDLE)],
   },
   {
     id: 'npc_perawat_sari',
@@ -1456,7 +1473,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Penjaga UKS Sekolah · Sahabat Kesehatan Anak',
     interactiveHint: 'Ajak ngobrol tentang menjaga kesehatan mata & waktu istirahat!',
-    frames: [PERAWAT_SARI_IDLE],
+    frames: [PERAWAT_SARI_IDLE, buildNpcIdleFrame2(PERAWAT_SARI_IDLE)],
   },
   {
     id: 'npc_pustakawan_tama',
@@ -1464,7 +1481,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Pustakawan SD Sakura · Penjaga Fakta & Buku',
     interactiveHint: 'Ajak ngobrol tentang membedakan berita fakta vs hoaks!',
-    frames: [PAK_TAMA_IDLE],
+    frames: [PAK_TAMA_IDLE, buildNpcIdleFrame2(PAK_TAMA_IDLE)],
   },
   {
     id: 'npc_pak_budi',
@@ -1472,7 +1489,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Penjaga Lapangan Sekolah · Pemberi Side Mission',
     interactiveHint: 'Ajak ngobrol untuk membantu menjaga lapangan!',
-    frames: [PAK_BUDI_IDLE],
+    frames: [PAK_BUDI_IDLE, buildNpcIdleFrame2(PAK_BUDI_IDLE)],
   },
   {
     id: 'npc_bibi_mei',
@@ -1480,7 +1497,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Koki Kantin Sekolah · Pemberi Side Mission',
     interactiveHint: 'Ajak ngobrol untuk Misi Makanan Sehat!',
-    frames: [BIBI_MEI_IDLE],
+    frames: [BIBI_MEI_IDLE, buildNpcIdleFrame2(BIBI_MEI_IDLE)],
   },
   {
     id: 'npc_kak_sora',
@@ -1488,7 +1505,7 @@ export const CHARACTER_SPRITES: PixelSpriteDef[] = [
     category: 'Karakter',
     role: 'Pembina Lab Komputer · Pemberi Side Mission',
     interactiveHint: 'Ajak ngobrol untuk Misi Pemeriksaan Komputer!',
-    frames: [KAK_SORA_IDLE],
+    frames: [KAK_SORA_IDLE, buildNpcIdleFrame2(KAK_SORA_IDLE)],
   },
   {
     id: 'enemy_glitch_slime',

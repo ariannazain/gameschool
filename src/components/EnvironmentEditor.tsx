@@ -19,8 +19,10 @@ import {
   Grid,
   Grid3X3,
   Infinity as InfinityIcon,
+  KeyRound,
   LassoSelect,
   Layers,
+  LogOut,
   Map as MapIcon,
   Maximize2,
   MessageSquare,
@@ -51,6 +53,8 @@ import {
 import {
   DisplayOrientationMode,
   getOrientationShortLabel,
+  loadDeveloperPin,
+  saveDeveloperPin,
 } from '../utils/studioNavigation';
 import {
   AnimalPlacement,
@@ -201,6 +205,7 @@ interface EnvironmentEditorProps {
   onSaveMainQuest: (stageId: StageId, data: CustomStageMissionData | null) => void;
   onSaveSideQuest: (questId: string, data: Partial<SideQuestDef> | null) => void;
   onBack: () => void;
+  onSwitchToGamer?: () => void;
   isPortrait?: boolean;
   orientationMode?: DisplayOrientationMode;
   onCycleOrientation?: () => void;
@@ -337,6 +342,7 @@ export function EnvironmentEditor({
   onSaveMainQuest,
   onSaveSideQuest,
   onBack,
+  onSwitchToGamer,
   isPortrait = false,
   orientationMode = 'auto',
   onCycleOrientation,
@@ -409,6 +415,7 @@ export function EnvironmentEditor({
   const [showValidatorDrawer, setShowValidatorDrawer] = useState(false);
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
   const [bgmPreviewing, setBgmPreviewing] = useState(false);
+  const [devPinInput, setDevPinInput] = useState(() => loadDeveloperPin());
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapDraggingRef = useRef(false);
 
@@ -1709,7 +1716,7 @@ export function EnvironmentEditor({
             typeof draft.spawnY === 'number'
               ? draft.spawnY
               : findSafeSurfaceY(draft, draft.spawnX, kiraDims.h);
-          drawLegacySpr(ctx, 'char_kira', 0, draft.spawnX - 10, spawnTopY, 0.9, PIXEL_SCALE);
+          drawLegacySpr(ctx, 'char_kira', Math.floor(t * 2.5), draft.spawnX - 10, spawnTopY, 0.9, PIXEL_SCALE);
           ctx.fillStyle = '#38BDF8';
           ctx.fillRect(draft.spawnX - 6, spawnTopY - 22, 52, 16);
           ctx.strokeStyle = '#3B2F4A';
@@ -3397,7 +3404,7 @@ export function EnvironmentEditor({
   return (
     <div
       className={`w-full mx-auto space-y-3 pb-8 ${
-        isPortrait ? 'max-w-[440px]' : 'max-w-6xl'
+        isPortrait ? 'max-w-[440px]' : ''
       }`}
     >
       {/* Studio Top Bar */}
@@ -3596,6 +3603,20 @@ export function EnvironmentEditor({
             >
               <MonitorSmartphone className="w-3.5 h-3.5 text-[#0369A1]" />
               <span>{getOrientationShortLabel(orientationMode)}</span>
+            </button>
+          )}
+
+          {onSwitchToGamer && (
+            <button
+              onClick={() => {
+                soundFX.interact();
+                onSwitchToGamer();
+              }}
+              className="pixel-btn bg-[#FFE4EC] hover:bg-[#FFCDD9] text-[#9D174D] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+              title="Kunci Workspace Studio & kembali ke Mode Gamer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>GAMER</span>
             </button>
           )}
 
@@ -5559,6 +5580,46 @@ export function EnvironmentEditor({
                     <Music className="w-3.5 h-3.5" />
                     {bgmPreviewing ? 'HENTIKAN BGM' : 'PRATINJAU BGM'}
                   </button>
+                </div>
+
+                {/* Developer Workspace PIN Setting */}
+                <div className="bg-[#CCFBF1]/45 border-2 border-[#0F766E]/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-pixel text-[10px] text-[#0F766E] flex items-center gap-1.5 mb-1">
+                      <KeyRound className="w-3.5 h-3.5" /> PIN WORKSPACE DEVELOPER
+                    </p>
+                    <p className="text-[11px] text-[#475569]">
+                      Ubah kode akses masuk Studio (4-6 angka). Gamer tidak dapat membuka Studio tanpa PIN ini.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={devPinInput}
+                      onChange={(e) => setDevPinInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                      className="w-28 text-center font-pixel text-sm py-2 px-2.5 rounded-xl border-2 border-[#3B2F4A] bg-white tabular-nums"
+                      placeholder="1234"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = devPinInput.trim();
+                        if (clean.length < 4) {
+                          soundFX.wrong();
+                          setStatusToast('PIN minimal 4 angka.');
+                          return;
+                        }
+                        saveDeveloperPin(clean);
+                        soundFX.correct();
+                        setStatusToast(`PIN Developer diperbarui (${clean})!`);
+                      }}
+                      className="pixel-btn bg-[#0F766E] hover:bg-[#115E59] text-white px-3.5 py-2 rounded-xl font-pixel text-[10px] min-h-[40px]"
+                    >
+                      SIMPAN PIN
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -8249,9 +8310,9 @@ export function EnvironmentEditor({
 
       {/* Quick Playtest Overlay Modal */}
       {quickPlayMode !== 'none' && (
-        <div className="fixed inset-0 z-50 bg-[#1E162B]/90 backdrop-blur-xs flex flex-col items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className={`w-full space-y-2 ${isPortrait ? 'max-w-[440px]' : 'max-w-5xl'}`}>
-            <div className="pixel-panel rounded-2xl px-4 py-2 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2">
+        <div className="fixed inset-0 z-50 bg-[#1E162B]/90 backdrop-blur-xs flex flex-col items-center justify-center p-2 sm:p-3 overflow-hidden">
+          <div className={`w-full h-full flex flex-col gap-2 ${isPortrait ? 'max-w-[440px]' : ''}`}>
+            <div className="pixel-panel shrink-0 rounded-2xl px-4 py-2 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-pixel text-[11px] bg-[#C4B5FD] text-[#3B2F4A] px-2.5 py-1 rounded-lg border border-[#3B2F4A] flex items-center gap-1">
                   <FlaskConical className="w-3.5 h-3.5" /> TES STUDIO
@@ -8306,12 +8367,14 @@ export function EnvironmentEditor({
               </button>
             </div>
 
-            <PlatformerCanvas
-              stageId={stageId}
-              customLevel={draft}
-              isPortrait={isPortrait}
-              orientationMode={orientationMode}
-              onCycleOrientation={onCycleOrientation}
+            <div className="flex-1 min-h-0 flex flex-col">
+              <PlatformerCanvas
+                stageId={stageId}
+                customLevel={draft}
+                isPortrait={isPortrait}
+                isDeveloperMode={true}
+                orientationMode={orientationMode}
+                onCycleOrientation={onCycleOrientation}
               spawnOverride={
                 quickPlayMode === 'camera'
                   ? {
@@ -8369,7 +8432,8 @@ export function EnvironmentEditor({
                 setQuickPlayMode('none');
               }}
               onBackToMap={() => setQuickPlayMode('none')}
-            />
+              />
+            </div>
           </div>
         </div>
       )}

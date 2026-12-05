@@ -166,6 +166,7 @@ interface PlatformerCanvasProps {
   onStageComplete: (stageScore: number, stageTimeMs?: number) => void;
   onBackToMap: () => void;
   isPortrait?: boolean;
+  isDeveloperMode?: boolean;
   orientationMode?: DisplayOrientationMode;
   onCycleOrientation?: () => void;
 }
@@ -272,6 +273,7 @@ export function PlatformerCanvas({
   onStageComplete,
   onBackToMap,
   isPortrait = false,
+  isDeveloperMode = false,
   orientationMode = 'auto',
   onCycleOrientation,
 }: PlatformerCanvasProps) {
@@ -290,6 +292,28 @@ export function PlatformerCanvas({
   const mochiName = heroOverride?.petName?.trim() || getResolvedMochiName(rpgState);
   const stageLegend = LOCAL_LEGENDS.find((l) => l.stageId === stageId);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const box = stageBoxRef.current;
+    if (!box) return;
+    const syncSize = () => {
+      const rect = box.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const scale = Math.min(rect.width / VIEWPORT_W, rect.height / VIEWPORT_H);
+      const cw = Math.max(VIEWPORT_W, Math.round(rect.width / scale));
+      const ch = Math.max(VIEWPORT_H, Math.round(rect.height / scale));
+      const c = canvasRef.current;
+      if (c && (c.width !== cw || c.height !== ch)) {
+        c.width = cw;
+        c.height = ch;
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
 
   const hasExtraHeart = rpgState.unlockedSkills.includes('extra_heart');
   const maxHearts = levelRules.startingHearts ?? (hasExtraHeart ? 4 : 3);
@@ -3991,6 +4015,11 @@ export function PlatformerCanvas({
       }
 
       // ================== RENDER ==================
+      const canvasW = canvas.width || VIEWPORT_W;
+      const canvasH = canvas.height || VIEWPORT_H;
+      const padX = Math.round((canvasW - VIEWPORT_W) / 2);
+      const padY = Math.round((canvasH - VIEWPORT_H) / 2);
+
       drawDetailedBackdrop(
         ctx,
         level,
@@ -3999,32 +4028,51 @@ export function PlatformerCanvas({
         weatherRef.current,
         weather.skyTint,
         seasonRef.current,
-        sim.cameraY
+        sim.cameraY,
+        canvasW,
+        canvasH,
+        padY
       );
 
       // Ground tiles: custom 48x48 Mario terrain (rendered in screen space) OR classic flat campaign ground
       if (level.customTerrain) {
-        drawTerrainGrid(ctx, level, sim.cameraX, sim.time, seasonRef.current, sim.cameraY);
+        drawTerrainGrid(
+          ctx,
+          level,
+          sim.cameraX,
+          sim.time,
+          seasonRef.current,
+          sim.cameraY,
+          1,
+          canvasW,
+          canvasH,
+          padX,
+          padY
+        );
       }
 
       ctx.save();
-      ctx.translate(-Math.round(sim.cameraX), -Math.round(sim.cameraY));
+      ctx.translate(padX - Math.round(sim.cameraX), padY - Math.round(sim.cameraY));
 
       if (!level.customTerrain) {
         const tileSize = 16 * PIXEL_SCALE;
-        const startTile = Math.floor(sim.cameraX / tileSize) * tileSize;
+        const startTile = Math.floor((sim.cameraX - padX) / tileSize) * tileSize;
+        const endTile = sim.cameraX - padX + canvasW + tileSize;
         const groundSpr = SPRITE_MAP[level.groundTileId];
+        const groundFrame = groundSpr
+          ? Math.floor(sim.time * 2.5) % Math.max(1, groundSpr.frames.length)
+          : 0;
         const groundCanvas = groundSpr
           ? renderSpriteToCanvas(
               groundSpr,
-              0,
+              groundFrame,
               PIXEL_SCALE,
               seasonRef.current,
               isSeasonAdaptedSprite(level.groundTileId)
             )
           : null;
-        const floorBottom = Math.max(VIEWPORT_H, sim.cameraY + VIEWPORT_H + 40);
-        for (let gx = startTile; gx < sim.cameraX + VIEWPORT_W + tileSize; gx += tileSize) {
+        const floorBottom = Math.max(canvasH - padY, sim.cameraY + canvasH - padY + 40);
+        for (let gx = startTile; gx < endTile; gx += tileSize) {
           if (groundCanvas) {
             ctx.drawImage(groundCanvas, Math.round(gx), GROUND_Y);
           }
@@ -4516,7 +4564,10 @@ export function PlatformerCanvas({
             zIndex: co.zIndex,
             baseOrder: ord,
             draw: () => {
-              const bob = cDef.role === 'collectible' ? Math.sin(sim.time * 4 + co.x * 0.02) * 3 : 0;
+              const bob =
+                cDef.role === 'collectible'
+                  ? Math.sin(sim.time * 4 + co.x * 0.02) * 3
+                  : Math.sin(sim.time * 2.8 + co.x * 0.015) * 1.2;
               const canvasImg = renderCustomSpriteToCanvas(cDef, Math.floor(sim.time * 4), co.scale);
               ctx.save();
               if (cDef.role === 'enemy' && co.dir < 0) {
@@ -4662,10 +4713,10 @@ export function PlatformerCanvas({
       // Interactive Falling Leaves / Seasonal Petals
       for (const lf of sim.leaves) {
         if (
-          lf.x < sim.cameraX - 20 ||
-          lf.x > sim.cameraX + VIEWPORT_W + 20 ||
-          lf.y < sim.cameraY - 20 ||
-          lf.y > sim.cameraY + VIEWPORT_H + 20
+          lf.x < sim.cameraX - padX - 20 ||
+          lf.x > sim.cameraX - padX + canvasW + 20 ||
+          lf.y < sim.cameraY - padY - 20 ||
+          lf.y > sim.cameraY - padY + canvasH + 20
         ) {
           continue;
         }
@@ -4676,10 +4727,10 @@ export function PlatformerCanvas({
       // Fireflies during Kabut Semar (wrapped cleanly in 2D around active cameraX & cameraY)
       if (weatherRef.current === 'kabut_semar') {
         for (const ff of sim.fireflies) {
-          const spanX = VIEWPORT_W + 80;
-          const spanY = VIEWPORT_H + 60;
-          const relX = (((ff.x - sim.cameraX) % spanX) + spanX) % spanX - 40;
-          const relY = (((ff.y - sim.cameraY) % spanY) + spanY) % spanY - 30;
+          const spanX = canvasW + 80;
+          const spanY = canvasH + 60;
+          const relX = (((ff.x - sim.cameraX) % spanX) + spanX) % spanX - 40 - padX;
+          const relY = (((ff.y - sim.cameraY) % spanY) + spanY) % spanY - 30 - padY;
           const drawFfX = sim.cameraX + relX;
           const drawFfY = sim.cameraY + relY;
           const alpha = 0.4 + 0.5 * Math.sin(sim.time * 4 + ff.phase);
@@ -4696,21 +4747,25 @@ export function PlatformerCanvas({
 
       ctx.restore();
 
-      // Rain Overlay (screen-space for crispness)
+      // Rain Overlay (screen-space for crispness across full canvas)
       if (weatherRef.current === 'dewi_sri' || seasonRef.current === 'hujan') {
         ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
         ctx.lineWidth = 2;
+        const scaleRainX = canvasW / VIEWPORT_W;
+        const scaleRainY = canvasH / VIEWPORT_H;
         for (const rd of sim.rainDrops) {
+          const rx = rd.x * scaleRainX;
+          const ry = rd.y * scaleRainY;
           ctx.beginPath();
-          ctx.moveTo(rd.x, rd.y);
-          ctx.lineTo(rd.x - 4, rd.y + rd.len);
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - 4, ry + rd.len);
           ctx.stroke();
         }
       }
 
       // Ambient Weather Lighting Wash
       ctx.fillStyle = weather.ambientOverlay;
-      ctx.fillRect(0, 0, VIEWPORT_W, VIEWPORT_H);
+      ctx.fillRect(0, 0, canvasW, canvasH);
 
       // Icon-Only Guided Mission Direction Marker on Canvas Edge (when winCondition is reach_flag)
       if (winCondition === 'reach_flag') {
@@ -4720,18 +4775,18 @@ export function PlatformerCanvas({
           !missionDoneRef.current && missionProp
             ? missionProp.y
             : findSafeSurfaceY(level, level.goalX + 18, 34 * PIXEL_SCALE);
-        const targetScreenX = targetWorldX - sim.cameraX;
-        const targetScreenY = targetWorldY - sim.cameraY;
-        const outHoriz = targetScreenX > VIEWPORT_W - 24 || targetScreenX < 24;
-        const outVert = targetScreenY > VIEWPORT_H - 24 || targetScreenY < 24;
+        const targetScreenX = targetWorldX - sim.cameraX + padX;
+        const targetScreenY = targetWorldY - sim.cameraY + padY;
+        const outHoriz = targetScreenX > canvasW - 24 || targetScreenX < 24;
+        const outVert = targetScreenY > canvasH - 24 || targetScreenY < 24;
         if (outHoriz || outVert) {
-          const goRight = targetScreenX > VIEWPORT_W / 2;
+          const goRight = targetScreenX > canvasW / 2;
           const boxX = outHoriz
             ? goRight
-              ? VIEWPORT_W - 76
+              ? canvasW - 76
               : 12
-            : Math.max(12, Math.min(VIEWPORT_W - 76, Math.round(targetScreenX - 32)));
-          const boxY = Math.max(12, Math.min(VIEWPORT_H - 46, Math.round(targetScreenY)));
+            : Math.max(12, Math.min(canvasW - 76, Math.round(targetScreenX - 32)));
+          const boxY = Math.max(12, Math.min(canvasH - 46, Math.round(targetScreenY)));
           const targetSprId = !missionDoneRef.current && missionProp ? missionProp.spriteId : 'item_bendera_finish';
           const spr = SPRITE_MAP[targetSprId];
 
@@ -4742,7 +4797,7 @@ export function PlatformerCanvas({
           ctx.strokeRect(boxX, boxY, 64, 34);
 
           if (spr) {
-            const iconCanvas = renderSpriteToCanvas(spr, 0, 1);
+            const iconCanvas = renderSpriteToCanvas(spr, Math.floor(sim.time * 2.5) % Math.max(1, spr.frames.length), 1);
             const iconX = goRight ? boxX + 8 : boxX + 30;
             const scaleRatio = Math.min(22 / iconCanvas.width, 22 / iconCanvas.height, 1);
             const dw = Math.max(10, Math.round(iconCanvas.width * scaleRatio));
@@ -4764,10 +4819,10 @@ export function PlatformerCanvas({
         }
       }
 
-      // Debug Hitbox & Coordinate Overlay (Studio Quick Playtest / Pause Toggle)
-      if (showDebugOverlayRef.current) {
+      // Debug Hitbox & Coordinate Overlay (Developer Workspace Only)
+      if (isDeveloperMode && showDebugOverlayRef.current) {
         ctx.save();
-        ctx.translate(-Math.round(sim.cameraX), -Math.round(sim.cameraY));
+        ctx.translate(padX - Math.round(sim.cameraX), padY - Math.round(sim.cameraY));
         ctx.lineWidth = 2;
 
         // Trigger Zones
@@ -4806,29 +4861,29 @@ export function PlatformerCanvas({
         ctx.strokeRect(sim.player.x, sim.player.y, sim.player.w, sim.player.h);
         ctx.restore();
 
-        // Telemetry HUD Box (Bottom-Right)
+        // Telemetry HUD Box (Top-Right)
         ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-        ctx.fillRect(VIEWPORT_W - 248, 8, 240, 62);
+        ctx.fillRect(canvasW - 248, 8, 240, 62);
         ctx.strokeStyle = '#38BDF8';
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(VIEWPORT_W - 248, 8, 240, 62);
+        ctx.strokeRect(canvasW - 248, 8, 240, 62);
         ctx.fillStyle = '#E0F2FE';
         ctx.font = 'bold 10px monospace';
         ctx.textAlign = 'left';
         ctx.fillText(
           `POS X:${Math.round(sim.player.x)} Y:${Math.round(sim.player.y)}`,
-          VIEWPORT_W - 240,
+          canvasW - 240,
           24
         );
         ctx.fillText(
           `VEL VX:${Math.round(sim.player.vx)} VY:${Math.round(sim.player.vy)} ${sim.player.onGround ? 'GND' : 'AIR'}`,
-          VIEWPORT_W - 240,
+          canvasW - 240,
           40
         );
         const chSummary = (['A', 'B', 'C', 'D'] as LogicChannelId[])
           .map((ch) => `${ch}:${sim.activeChannels[ch] ? '1' : '0'}`)
           .join(' ');
-        ctx.fillText(`CH [${chSummary}]`, VIEWPORT_W - 240, 56);
+        ctx.fillText(`CH [${chSummary}]`, canvasW - 240, 56);
       }
 
       rafId = requestAnimationFrame(tick);
@@ -4840,6 +4895,7 @@ export function PlatformerCanvas({
     addScoreAndExp,
     handleBossDefeated,
     heroOverride,
+    isDeveloperMode,
     isSurvivalMode,
     kiraName,
     level,
@@ -4881,13 +4937,7 @@ export function PlatformerCanvas({
   };
 
   return (
-    <div
-      className={
-        isPortrait
-          ? 'flex flex-col justify-between gap-2 w-full max-w-[440px] mx-auto min-h-[calc(100dvh-1.5rem)]'
-          : 'flex flex-col gap-2.5 w-full max-w-5xl mx-auto'
-      }
-    >
+    <div className="flex flex-col gap-1.5 sm:gap-2 w-full h-full overflow-hidden">
       {/* Compact Game Header */}
       <div className="pixel-panel rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#FFFDF9] shrink-0">
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -5114,7 +5164,7 @@ export function PlatformerCanvas({
               <Crosshair className="w-3.5 h-3.5 text-[#B45309]" />
             </button>
           )}
-          {!isPureArcade && (
+          {isDeveloperMode && !isPureArcade && (
             <button
               onClick={onOpenEditor}
               className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
@@ -5124,7 +5174,7 @@ export function PlatformerCanvas({
               <span className="hidden lg:inline">EDIT</span>
             </button>
           )}
-          {quickPlayMode && (
+          {isDeveloperMode && quickPlayMode && (
             <button
               onClick={() => setShowDebugOverlay((v) => !v)}
               className={`pixel-btn px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
@@ -5190,13 +5240,16 @@ export function PlatformerCanvas({
         </div>
       </div>
 
-      {/* Main 16:9 Pixel Viewport */}
-      <div className="relative pixel-panel rounded-2xl overflow-hidden bg-[#FFF8ED] shrink-0">
+      {/* Main Full-Bleed Pixel Viewport */}
+      <div
+        ref={stageBoxRef}
+        className="relative flex-1 min-h-0 pixel-panel rounded-2xl overflow-hidden bg-[#FFF8ED] flex items-center justify-center"
+      >
         <canvas
           ref={canvasRef}
           width={VIEWPORT_W}
           height={VIEWPORT_H}
-          className="w-full h-auto block pixelated"
+          className="w-full h-full block pixelated"
         />
 
         {/* Visual Icon-Only Mission Status Badge inside Top-Left of Game Screen */}
@@ -5375,13 +5428,15 @@ export function PlatformerCanvas({
                 >
                   <RotateCcw className="w-4 h-4" /> ULANGI STAGE
                 </button>
-                <button
-                  onClick={() => setShowDebugOverlay((v) => !v)}
-                  className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] py-2 px-4 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-2 whitespace-nowrap min-h-[40px]"
-                >
-                  <Bug className="w-4 h-4 text-[#0284C7]" />{' '}
-                  {showDebugOverlay ? 'SEMBUNYIKAN HITBOX DEBUG' : 'TAMPILKAN HITBOX DEBUG'}
-                </button>
+                {isDeveloperMode && (
+                  <button
+                    onClick={() => setShowDebugOverlay((v) => !v)}
+                    className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] py-2 px-4 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-2 whitespace-nowrap min-h-[40px]"
+                  >
+                    <Bug className="w-4 h-4 text-[#0284C7]" />{' '}
+                    {showDebugOverlay ? 'SEMBUNYIKAN HITBOX DEBUG' : 'TAMPILKAN HITBOX DEBUG'}
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     soundFX.stopBgm();
@@ -5412,7 +5467,7 @@ export function PlatformerCanvas({
 
       {/* Tamed Companion Care Dock (RPG Sakura Mode) */}
       {!isPureArcade && tamedPetsUi.length > 0 && !stageCleared && !survivalOver && (
-        <div className="pixel-panel rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center gap-2 overflow-x-auto">
+        <div className="pixel-panel shrink-0 rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center gap-2 overflow-x-auto">
           <span className="font-pixel text-[10px] text-[#DB2777] shrink-0 flex items-center gap-1 whitespace-nowrap">
             <Heart className="w-3.5 h-3.5 fill-[#FF6B8B] text-[#3B2F4A]" /> PENDAMPING
           </span>
@@ -5460,7 +5515,7 @@ export function PlatformerCanvas({
 
       {/* Active Skill Cooldown Bar (RPG Sakura Mode) */}
       {!isPureArcade && rpgState.unlockedSkills.length > 0 && (
-        <div className="pixel-panel rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center gap-2 overflow-x-auto">
+        <div className="pixel-panel shrink-0 rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center gap-2 overflow-x-auto">
           <span className="font-pixel text-[10px] text-[#49639E] shrink-0 flex items-center gap-1">
             <Zap className="w-3.5 h-3.5 text-[#F59E0B]" /> SKILL
           </span>

@@ -37,6 +37,7 @@ interface GameCoverScreenProps {
   customWorlds: CustomWorldEntry[];
   arcadeRecord?: ArcadeRecordEntry;
   isPortrait?: boolean;
+  isDeveloperMode?: boolean;
   orientationMode?: DisplayOrientationMode;
   onCycleOrientation?: () => void;
   onPlayStageIndex: (idx: number) => void;
@@ -57,6 +58,7 @@ export function GameCoverScreen({
   customWorlds,
   arcadeRecord,
   isPortrait = false,
+  isDeveloperMode = false,
   orientationMode = 'auto',
   onCycleOrientation,
   onPlayStageIndex,
@@ -81,11 +83,7 @@ export function GameCoverScreen({
   const firstValidIdx = validStages[0]?.idx ?? 0;
 
   return (
-    <div
-      className={`w-full mx-auto space-y-3.5 ${
-        isPortrait ? 'max-w-[440px]' : 'max-w-5xl'
-      }`}
-    >
+    <div className="w-full space-y-3.5">
       {/* Top Action Bar */}
       <div className="pixel-panel rounded-2xl px-3.5 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2">
         <button
@@ -100,7 +98,7 @@ export function GameCoverScreen({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onExportCartridge && (
+          {isDeveloperMode && onExportCartridge && (
             <button
               onClick={() => {
                 soundFX.interact();
@@ -113,17 +111,19 @@ export function GameCoverScreen({
               <span>EKSPOR</span>
             </button>
           )}
-          <button
-            onClick={() => {
-              soundFX.interact();
-              onEditProject();
-            }}
-            className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5"
-            title="Edit di Studio"
-          >
-            <Hammer className="w-4 h-4 text-[#0F766E]" />
-            <span>EDIT</span>
-          </button>
+          {isDeveloperMode && (
+            <button
+              onClick={() => {
+                soundFX.interact();
+                onEditProject();
+              }}
+              className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5"
+              title="Edit di Studio"
+            >
+              <Hammer className="w-4 h-4 text-[#0F766E]" />
+              <span>EDIT</span>
+            </button>
+          )}
           {onCycleOrientation && (
             <button
               onClick={onCycleOrientation}
@@ -251,13 +251,15 @@ export function GameCoverScreen({
         {resolvedStages.length === 0 ? (
           <div className="bg-[#FFF8ED] border-2 border-dashed border-[#3B2F4A]/30 rounded-2xl p-5 text-center space-y-3">
             <p className="text-xs font-bold text-[#4B3F5A]">Belum ada stage.</p>
-            <button
-              onClick={onEditProject}
-              className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-5 py-2 rounded-xl font-pixel text-xs inline-flex items-center gap-2"
-            >
-              <Hammer className="w-4 h-4 text-[#0F766E]" />
-              <span>ATUR STAGE</span>
-            </button>
+            {isDeveloperMode && (
+              <button
+                onClick={onEditProject}
+                className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-5 py-2 rounded-xl font-pixel text-xs inline-flex items-center gap-2"
+              >
+                <Hammer className="w-4 h-4 text-[#0F766E]" />
+                <span>ATUR STAGE</span>
+              </button>
+            )}
           </div>
         ) : (
           <div

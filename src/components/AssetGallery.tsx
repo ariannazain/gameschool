@@ -67,7 +67,7 @@ export function AssetGallery({
   };
 
   return (
-    <div className={`w-full mx-auto space-y-4 pb-10 ${isPortrait ? 'max-w-[440px]' : 'max-w-6xl'}`}>
+    <div className="w-full space-y-4 pb-6">
       {/* Gallery Header & Controls */}
       <div className="pixel-panel rounded-2xl p-4 sm:p-5 bg-[#FFFDF9] space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
