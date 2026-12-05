@@ -1,45 +1,53 @@
 import React, { useEffect, useRef } from 'react';
-import { Play, Images, Shield, Volume2, VolumeX, Paintbrush } from 'lucide-react';
+import {
+  MonitorSmartphone,
+  Search,
+  ShieldCheck,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
-import { drawKiraWithEquipment, KiraEquipmentVisuals } from '../utils/kiraOverlayRenderer';
+import {
+  DisplayOrientationMode,
+  PRIMARY_HOME_FEATURES,
+  StudioFeatureId,
+  getOrientationShortLabel,
+} from '../utils/studioNavigation';
+import { soundFX } from '../audio/chiptune';
 
 interface MarioTitleScreenProps {
-  kiraName?: string;
-  equipment: KiraEquipmentVisuals;
   muted: boolean;
-  hasProgress: boolean;
-  onPlay: () => void;
-  onOpenWorldCreator: () => void;
-  onOpenGallery: () => void;
-  onOpenParent: () => void;
+  isPortrait: boolean;
+  orientationMode: DisplayOrientationMode;
+  projectCount: number;
+  worldCount: number;
+  onSelectFeature: (id: StudioFeatureId) => void;
+  onOpenSearch: () => void;
+  onCycleOrientation: () => void;
   onToggleMute: () => void;
 }
 
 export function MarioTitleScreen({
-  kiraName,
-  equipment,
   muted,
-  hasProgress,
-  onPlay,
-  onOpenWorldCreator,
-  onOpenGallery,
-  onOpenParent,
+  isPortrait,
+  orientationMode,
+  projectCount,
+  worldCount,
+  onSelectFeature,
+  onOpenSearch,
+  onCycleOrientation,
   onToggleMute,
 }: MarioTitleScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const eqRef = useRef(equipment);
-  useEffect(() => {
-    eqRef.current = equipment;
-  }, [equipment]);
 
   useEffect(() => {
     let raf = 0;
     const start = performance.now();
     const W = 800;
-    const H = 450;
+    const H = 360;
     const SCALE = 3;
-    const GROUND_Y = 366;
+    const GROUND_Y = 294;
 
     const drawSpr = (
       ctx: CanvasRenderingContext2D,
@@ -62,118 +70,84 @@ export function MarioTitleScreen({
         if (ctx) {
           ctx.imageSmoothingEnabled = false;
 
-          // Stepped Pixel Sky Bands
-          const skyBands = ['#93C5FD', '#BAE6FD', '#DDF2FD', '#E0F7FE', '#FEF3C7'];
+          // Sky bands
+          const skyBands = ['#7DD3FC', '#BAE6FD', '#E0F2FE', '#FEF3C7'];
           const bandH = Math.ceil(GROUND_Y / skyBands.length);
           skyBands.forEach((col, i) => {
             ctx.fillStyle = col;
             ctx.fillRect(0, i * bandH, W, bandH + 2);
           });
 
-          // Radiant Pixel Sun & Soft Sunbeams
-          ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
-          ctx.fillRect(632, 34, 64, 64);
+          // Sun
+          ctx.fillStyle = 'rgba(253, 224, 71, 0.28)';
+          ctx.fillRect(654, 24, 58, 58);
           ctx.fillStyle = '#FEF08A';
-          ctx.fillRect(646, 48, 36, 36);
+          ctx.fillRect(666, 36, 34, 34);
           ctx.fillStyle = '#FFFBEB';
-          ctx.fillRect(654, 56, 20, 20);
+          ctx.fillRect(674, 44, 18, 18);
 
-          ctx.fillStyle = 'rgba(253, 224, 71, 0.11)';
-          for (let sx = 90; sx < W; sx += 240) {
-            ctx.beginPath();
-            ctx.moveTo(sx, 0);
-            ctx.lineTo(sx + 70, 0);
-            ctx.lineTo(sx + 165, GROUND_Y);
-            ctx.lineTo(sx + 40, GROUND_Y);
-            ctx.closePath();
-            ctx.fill();
-          }
+          // Mount Rinjani Twin Peaks Pixel Silhouette
+          ctx.fillStyle = '#93C5FD';
+          ctx.fillRect(50, 210, 220, 84);
+          ctx.fillRect(92, 175, 136, 36);
+          ctx.fillRect(130, 146, 62, 30);
+          ctx.fillRect(460, 198, 260, 96);
+          ctx.fillRect(505, 160, 170, 40);
+          ctx.fillRect(548, 128, 84, 34);
+          // Crater Lake glint
+          ctx.fillStyle = '#60A5FA';
+          ctx.fillRect(566, 132, 48, 10);
 
-          // Distant Mountain & Candi Silhouette
-          ctx.fillStyle = '#B8D4F5';
-          ctx.fillRect(30, 254, 170, 112);
-          ctx.fillRect(60, 228, 110, 28);
-          ctx.fillRect(92, 206, 46, 24);
-          ctx.fillRect(280, 272, 82, 94);
-          ctx.fillRect(298, 250, 46, 24);
-          ctx.fillRect(310, 232, 22, 20);
-          ctx.fillRect(510, 248, 180, 118);
-          ctx.fillRect(546, 220, 108, 30);
-
-          // 2-Layer Fluffy Pixel Clouds
+          // Drifting Clouds
           for (let i = 0; i < 4; i++) {
-            const cx = ((i * 230 + t * 12) % (W + 140)) - 90;
-            const cy = 44 + (i % 2) * 32;
-            ctx.fillStyle = 'rgba(186, 230, 253, 0.75)';
-            ctx.fillRect(Math.round(cx + 4), cy + 16, 74, 8);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(Math.round(cx), cy + 6, 78, 14);
-            ctx.fillRect(Math.round(cx + 14), cy - 8, 46, 16);
+            const cx = ((i * 225 + t * 14) % (W + 140)) - 80;
+            const cy = 34 + (i % 2) * 28;
+            ctx.fillStyle = 'rgba(255,255,255,0.88)';
+            ctx.fillRect(Math.round(cx), cy + 6, 76, 14);
+            ctx.fillRect(Math.round(cx + 16), cy - 6, 44, 14);
           }
 
-          // Multi-tone Pastel Hills & Sakura Bushes
-          ctx.fillStyle = '#C7F2D9';
-          ctx.fillRect(20, 290, 260, 80);
-          ctx.fillRect(72, 265, 150, 30);
-          ctx.fillRect(480, 280, 290, 90);
-          ctx.fillRect(540, 250, 165, 35);
-          ctx.fillStyle = '#A7F3D0';
-          ctx.fillRect(230, 314, 240, 56);
-          ctx.fillRect(275, 294, 150, 24);
+          // Pastel Foothills
+          ctx.fillStyle = '#BBF7D0';
+          ctx.fillRect(0, 246, 310, 50);
+          ctx.fillRect(430, 240, 370, 56);
+          ctx.fillStyle = '#86EFAC';
+          ctx.fillRect(210, 262, 260, 34);
 
-          // Picket Fence along horizon
-          ctx.fillStyle = 'rgba(255, 253, 249, 0.78)';
-          ctx.fillRect(0, GROUND_Y - 14, W, 3);
-          ctx.fillRect(0, GROUND_Y - 6, W, 3);
-          for (let fx = 12; fx < W; fx += 24) {
-            ctx.fillRect(fx, GROUND_Y - 20, 6, 20);
+          // Scenery Props
+          drawSpr(ctx, 'lapangan_pohon_sakura', 0, 54, GROUND_Y - 36 * SCALE);
+          drawSpr(ctx, 'candi_gapura', 0, 628, GROUND_Y - 32 * SCALE);
+
+          // Interactive Maker Blocks & Star
+          const bob = Math.sin(t * 3.4) * 4;
+          drawSpr(ctx, 'tile_blok_bata', 0, 326, 166);
+          drawSpr(ctx, 'tile_blok_tanya', Math.floor(t * 3), 374, Math.round(166 + bob));
+          drawSpr(ctx, 'tile_blok_bata', 0, 422, 166);
+          drawSpr(ctx, 'item_bintang_siber', Math.floor(t * 5), 382, Math.round(120 + bob));
+
+          // Mini blueprint grid lines on platform
+          ctx.strokeStyle = 'rgba(15, 118, 110, 0.16)';
+          ctx.lineWidth = 1;
+          for (let gx = 288; gx <= 504; gx += 48) {
+            ctx.beginPath();
+            ctx.moveTo(gx, 110);
+            ctx.lineTo(gx, GROUND_Y);
+            ctx.stroke();
           }
-
-          // Tiny Pixel Birds
-          ctx.fillStyle = '#49639E';
-          for (let b = 0; b < 3; b++) {
-            const bx = Math.round(((b * 230 + t * 26) % (W + 60)) - 30);
-            const by = 82 + b * 22 + Math.round(Math.sin(t * 5 + b) * 3);
-            const wing = Math.sin(t * 9 + b) > 0 ? -2 : 2;
-            ctx.fillRect(bx, by, 4, 2);
-            ctx.fillRect(bx - 4, by + wing, 4, 2);
-            ctx.fillRect(bx + 4, by + wing, 4, 2);
-          }
-
-          // School scenery props
-          drawSpr(ctx, 'lapangan_pohon_sakura', 0, 56, GROUND_Y - 36 * SCALE);
-          drawSpr(ctx, 'lapangan_gerbang', 0, 175, GROUND_Y - 30 * SCALE);
-          drawSpr(ctx, 'lapangan_perosotan', 0, 575, GROUND_Y - 24 * SCALE);
-          drawSpr(ctx, 'lapangan_pohon_sakura', 0, 675, GROUND_Y - 36 * SCALE);
-
-          // Floating Mario blocks
-          const bobBlock = Math.sin(t * 3) * 3;
-          drawSpr(ctx, 'tile_blok_bata', 0, 345, 226);
-          drawSpr(ctx, 'tile_blok_tanya', Math.floor(t * 3), 393, Math.round(226 + bobBlock));
-          drawSpr(ctx, 'tile_blok_bata', 0, 441, 226);
-          drawSpr(ctx, 'item_bintang_siber', Math.floor(t * 4), 400, Math.round(182 + bobBlock));
 
           // Ground tiles
           for (let gx = 0; gx < W; gx += 48) {
             drawSpr(ctx, 'tile_tanah_rumput', 0, gx, GROUND_Y);
-            ctx.fillStyle = '#86EFAC';
+            ctx.fillStyle = '#4ADE80';
             ctx.fillRect(gx, GROUND_Y + 48, 48, H - (GROUND_Y + 48));
           }
 
-          // Animated Kira, Mochi & Ren
-          const walkCycle = Math.floor(t * 4) % 2;
-          const hop = Math.abs(Math.sin(t * 3.2)) * 8;
-          drawSpr(ctx, 'char_mochi', walkCycle, 312, GROUND_Y - 14 * SCALE - hop * 0.5);
-          drawKiraWithEquipment(
-            ctx,
-            walkCycle === 0 ? 0 : 4,
-            372,
-            GROUND_Y - 24 * SCALE - hop,
-            SCALE,
-            false,
-            eqRef.current
-          );
-          drawSpr(ctx, 'char_ren', walkCycle, 444, GROUND_Y - 24 * SCALE);
+          // Animated Builder Runner & Pet
+          const walk = Math.floor(t * 5) % 2;
+          const runnerX = ((t * 58) % (W + 120)) - 60;
+          const hop = Math.abs(Math.sin(t * 3.6)) * 6;
+          drawSpr(ctx, 'char_mochi', walk, runnerX - 48, GROUND_Y - 14 * SCALE - hop * 0.5);
+          drawSpr(ctx, 'char_kira', walk === 0 ? 0 : 4, runnerX, GROUND_Y - 24 * SCALE - hop);
         }
       }
       raf = requestAnimationFrame(render);
@@ -184,72 +158,130 @@ export function MarioTitleScreen({
   }, []);
 
   return (
-    <div className="w-full max-w-5xl mx-auto">
-      <div className="relative pixel-panel rounded-3xl overflow-hidden bg-[#DDF2FD]">
+    <div
+      className={`w-full mx-auto flex flex-col justify-between gap-2.5 sm:gap-3 ${
+        isPortrait
+          ? 'max-w-[440px] h-[calc(100dvh-1.5rem)]'
+          : 'max-w-5xl h-[calc(100dvh-1.5rem)] max-h-[680px]'
+      }`}
+    >
+      {/* Top Studio Header Bar (Unique Utility Icons) */}
+      <header className="pixel-panel rounded-2xl px-3 py-2 sm:px-4 bg-[#FFFDF9] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#0F766E] border-2 border-[#3B2F4A] flex items-center justify-center shrink-0">
+            <span className="font-pixel text-sm text-[#FDE047]">R</span>
+          </div>
+          <div className="min-w-0 leading-none">
+            <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#3B2F4A] truncate">
+              RinjaniPixel
+            </h1>
+            <p className="font-pixel text-[9px] text-[#0F766E] tracking-wider mt-0.5 truncate">
+              PLATFORMER MAKER
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => {
+              soundFX.interact();
+              onOpenSearch();
+            }}
+            className="pixel-btn min-h-[44px] px-2.5 sm:px-3 bg-[#FDE047] hover:bg-[#FACC15] rounded-xl font-pixel text-[10px] flex items-center gap-1.5"
+            title="Cari fitur apa saja (/)"
+            aria-label="Cari fitur"
+          >
+            <Search className="w-4 h-4 text-[#3B2F4A]" />
+            <span className={isPortrait ? 'hidden xs:inline' : 'inline'}>CARI</span>
+          </button>
+
+          <button
+            onClick={() => {
+              soundFX.interact();
+              onCycleOrientation();
+            }}
+            className="pixel-btn min-h-[44px] px-2.5 bg-[#E0F2FE] hover:bg-[#BAE6FD] rounded-xl font-pixel text-[10px] flex items-center gap-1"
+            title={`Mode Layar: ${getOrientationShortLabel(orientationMode)} (klik untuk putar)`}
+            aria-label="Ubah orientasi layar"
+          >
+            <MonitorSmartphone className="w-4 h-4 text-[#0369A1]" />
+            <span>{getOrientationShortLabel(orientationMode)}</span>
+          </button>
+
+          <button
+            onClick={onToggleMute}
+            className="pixel-btn min-w-[44px] min-h-[44px] bg-white hover:bg-[#FFF5F8] rounded-xl flex items-center justify-center"
+            title={muted ? 'Nyalakan suara' : 'Bisukan suara'}
+            aria-label={muted ? 'Nyalakan suara' : 'Bisukan suara'}
+          >
+            {muted ? (
+              <VolumeX className="w-4 h-4 text-[#DC2626]" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#3B2F4A]" />
+            )}
+          </button>
+
+          <button
+            onClick={() => {
+              soundFX.interact();
+              onSelectFeature('parent_info');
+            }}
+            className="pixel-btn min-w-[44px] min-h-[44px] bg-[#F3EDF7] hover:bg-[#E7DDF0] rounded-xl flex items-center justify-center"
+            title="Info & Pendamping"
+            aria-label="Info"
+          >
+            <ShieldCheck className="w-4 h-4 text-[#49639E]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Center Live Pixel Preview Stage (Flexible height to keep zero-scroll) */}
+      <div className="relative flex-1 min-h-0 pixel-panel rounded-3xl overflow-hidden bg-[#BAE6FD] flex items-center justify-center">
         <canvas
           ref={canvasRef}
           width={800}
-          height={450}
-          className="w-full h-auto block pixelated"
+          height={360}
+          className="w-full h-full object-cover block pixelated"
         />
 
-        {/* Top-Right Compact Utility Icons */}
-        <div className="absolute top-4 right-4 flex items-center gap-2">
-          <button
-            onClick={onOpenParent}
-            className="pixel-btn bg-white/95 hover:bg-[#EEF8FF] px-3 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5"
-            title="Portal Orang Tua"
-          >
-            <Shield className="w-4 h-4 text-[#49639E]" />
-            <span className="hidden sm:inline">ORANG TUA</span>
-          </button>
-          <button
-            onClick={onToggleMute}
-            className="pixel-btn bg-white/95 hover:bg-[#FFF5F8] p-2 rounded-xl"
-            aria-label={muted ? 'Nyalakan suara' : 'Bisukan suara'}
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-        </div>
-
-        {/* Centered Retro Mario-style Title Plaque & Buttons */}
-        <div className="absolute inset-x-0 top-7 md:top-10 flex flex-col items-center text-center px-4 pointer-events-none">
-          <div className="bg-[#FFFDF9]/95 border-4 border-[#3B2F4A] shadow-[0_6px_0_#3B2F4A] rounded-2xl px-7 py-3.5 md:px-10 md:py-4 pointer-events-auto">
-            <h1 className="font-pixel text-3xl sm:text-5xl text-[#FF6B8B] tracking-wider drop-shadow-[2px_2px_0_#3B2F4A]">
-              {(kiraName || 'KIRA').toUpperCase()}
-            </h1>
-            <p className="font-pixel text-[11px] sm:text-xs text-[#49639E] mt-1 tracking-widest">
-              PENJELAJAH SIBER · SEKOLAH SAKURA
-            </p>
-          </div>
-
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 pointer-events-auto">
-            <button
-              onClick={onPlay}
-              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-7 py-3.5 rounded-2xl font-pixel text-sm md:text-base flex items-center gap-2.5 whitespace-nowrap shrink-0"
-            >
-              <Play className="w-5 h-5 fill-current" />
-              {hasProgress ? 'LANJUT MAIN' : 'MULAI MAIN'}
-            </button>
-
-            <button
-              onClick={onOpenWorldCreator}
-              className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-5 py-3.5 rounded-2xl font-pixel text-xs md:text-sm flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <Paintbrush className="w-4 h-4 text-[#0F766E]" />
-              BUAT DUNIA
-            </button>
-
-            <button
-              onClick={onOpenGallery}
-              className="pixel-btn bg-white/95 hover:bg-[#FFF0F5] text-[#3B2F4A] px-5 py-3.5 rounded-2xl font-pixel text-xs md:text-sm flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <Images className="w-4 h-4" />
-              GALERI ASET
-            </button>
-          </div>
+        {/* Minimal Floating Brand Emblem (Non-intrusive, 1-2 words) */}
+        <div className="absolute top-3 left-3 sm:top-4 sm:left-4 bg-[#FFFDF9]/92 border-3 border-[#3B2F4A] shadow-[0_4px_0_#3B2F4A] rounded-2xl px-3.5 py-2 pointer-events-none">
+          <p className="font-pixel text-xs sm:text-sm text-[#3B2F4A] tracking-wide">
+            RINJANIPIXEL
+          </p>
+          <p className="font-pixel text-[9px] text-[#0F766E] tabular-nums">
+            {projectCount} GAME · {worldCount} DUNIA
+          </p>
         </div>
       </div>
+
+      {/* Bottom 6-Symbol Launcher Grid (All Unique Icons, 1-2 Words, Zero Scroll) */}
+      <nav
+        aria-label="Menu utama studio"
+        className={`grid gap-2 sm:gap-2.5 shrink-0 ${
+          isPortrait ? 'grid-cols-3' : 'grid-cols-3 sm:grid-cols-6'
+        }`}
+      >
+        {PRIMARY_HOME_FEATURES.map((feat) => {
+          const Icon = feat.icon;
+          return (
+            <button
+              key={feat.id}
+              onClick={() => {
+                soundFX.interact();
+                onSelectFeature(feat.id);
+              }}
+              title={feat.hint}
+              className={`pixel-btn min-h-[68px] sm:min-h-[78px] px-2 py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1.5 text-center ${feat.bgClass}`}
+            >
+              <Icon className={`w-6 h-6 sm:w-7 sm:h-7 ${feat.iconColorClass}`} />
+              <span className="font-pixel text-[10px] sm:text-[11px] text-[#3B2F4A] leading-tight whitespace-nowrap">
+                {feat.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

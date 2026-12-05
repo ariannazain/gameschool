@@ -36,7 +36,8 @@ export function drawKiraWithEquipment(
   hasSpeedAura = false,
   hasShieldAura = false,
   meditating = false,
-  danceStep: 0 | 1 | 2 | 3 = 0
+  danceStep: 0 | 1 | 2 | 3 = 0,
+  heroTint?: { outfitColor?: string; accentColor?: string }
 ) {
   const kiraSprite = SPRITE_MAP['char_kira'];
   if (!kiraSprite) return;
@@ -129,6 +130,13 @@ export function drawKiraWithEquipment(
     px(5, 18, 10, 3, '#A855F7');
     px(7, 19, 2, 1, '#FDE047');
     px(11, 19, 2, 1, '#FDE047');
+  }
+
+  // 2c. Custom Game Project hero scarf/cape & trim tint override
+  if (heroTint?.outfitColor) {
+    px(5, 13, 10, 2, heroTint.outfitColor);
+    px(7, 15, 6, 1, heroTint.accentColor || '#FDE047');
+    px(2, 14, 3, 4, heroTint.outfitColor);
   }
 
   // 3. Makeup (Cheek blush / cheek star)

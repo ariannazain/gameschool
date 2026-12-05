@@ -1,72 +1,106 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BadgeCheck,
+  BookMarked,
+  Bug,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   Copy,
   Eraser,
   Flag,
+  FlaskConical,
+  Gamepad2,
   Grid,
+  Grid3X3,
   Infinity as InfinityIcon,
   LassoSelect,
   Layers,
+  Map as MapIcon,
   Maximize2,
   MessageSquare,
+  MonitorSmartphone,
   MousePointer,
+  Music,
+  PackageCheck,
   Paintbrush,
   PaintBucket,
   Play,
   Plus,
+  Redo2,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Trash2,
+  Undo2,
   UserCheck,
   Users,
   Video,
+  Wand2,
   Waves,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+import {
+  DisplayOrientationMode,
+  getOrientationShortLabel,
+} from '../utils/studioNavigation';
 import {
   AnimalPlacement,
   BiomeTileType,
   BossSpriteId,
+  CheckpointPlacement,
+  CustomObjectPlacement,
   DEFAULT_BOSS_DROPS,
+  DoorPlacement,
   EnemySpriteId,
-  GameMode,
   GROUND_GRID_ROW,
   GROUND_Y,
+  HazardMotionPattern,
   HazardSpriteId,
   LEVELS,
   LevelConfig,
-  MonsterPortalPlacement,
+  LevelRulesConfig,
+  LogicChannelId,
   MovingPlatformSpriteId,
   ObjectLayer,
   PIXEL_SCALE,
   PlatformBlockSpriteId,
-  SeasonMode,
   STAGE_ORDER,
+  SeasonMode,
   StageId,
+  SwitchPlacement,
   TILE_GRID_SIZE,
   TerrainTile,
+  TriggerZonePlacement,
   VIEWPORT_H,
   VIEWPORT_W,
+  WarpPlacement,
+  WarpSpriteId,
+  WinConditionType,
   getEffectiveScale,
 } from '../game/levels';
 import {
+  CanvasHandleDef,
   DragOrigin,
   ObjectClipboardData,
   OrderedEntityInfo,
   SelectionRef,
+  applyHandleDrag,
   buildDragOrigins,
   copyEntitiesToClipboard,
   countClipboardItems,
   deleteEntitiesFromLevel,
   ensureUnlimitedWidth,
   expandSelectionWithGroups,
+  getEntityControlHandles,
   getGroupMembers,
   getItemDims,
   getOrderedEntities,
@@ -96,10 +130,26 @@ import {
   createWorldFromTemplate,
 } from '../game/customLevels';
 import {
+  COVER_THEMES,
+  CoverThemeId,
+  GameProjectEntry,
+  HERO_OUTFIT_TINTS,
+  ProjectHudMode,
+  createDefaultGameProject,
+} from '../game/gameProjects';
+import {
+  CustomSpriteDef,
+  CUSTOM_SPRITE_ROLE_LABELS,
+  renderCustomSpriteToCanvas,
+} from '../game/customSprites';
+import { ValidationIssue, validateLevelConfig } from '../game/levelValidator';
+import {
+  ADAT_OUTFITS,
   BOSS_TROPHIES,
   CustomNpcOverride,
   CustomStageMissionData,
   DEFAULT_STAGE_CARDS,
+  HEAD_ACCESSORIES,
   MissionCardItem,
   NPC_PROFILES,
   PlayerRpgState,
@@ -115,6 +165,8 @@ import {
 import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { PixelSpritePreview } from './PixelSpritePreview';
+import { PixelArtEditorModal } from './PixelArtEditorModal';
+import { PlatformerCanvas } from './PlatformerCanvas';
 import { drawDetailedBackdrop } from '../utils/backdropRenderer';
 import {
   drawLivingSprite,
@@ -122,13 +174,15 @@ import {
   findSafeSurfaceY,
   resolveSeasonForLevel,
 } from '../utils/seasonMotion';
-import { soundFX } from '../audio/chiptune';
+import { BGM_PRESETS, BgmPresetId, soundFX } from '../audio/chiptune';
 
 interface EnvironmentEditorProps {
   initialStage: StageId;
   customLevels: Partial<Record<StageId, LevelConfig>>;
   customWorlds?: CustomWorldEntry[];
   initialCustomWorldId?: string | null;
+  gameProjects?: GameProjectEntry[];
+  customSprites?: CustomSpriteDef[];
   rpgState: PlayerRpgState;
   onSaveStageLevel: (stageId: StageId, level: LevelConfig) => void;
   onResetStageLevel: (stageId: StageId) => void;
@@ -136,11 +190,23 @@ interface EnvironmentEditorProps {
   onSaveCustomWorld?: (entry: CustomWorldEntry) => void;
   onDeleteCustomWorld?: (worldId: string) => void;
   onPlayCustomWorld?: (entry: CustomWorldEntry) => void;
+  onSaveGameProject?: (proj: GameProjectEntry) => void;
+  onDeleteGameProject?: (projectId: string) => void;
+  onOpenGameProjectCover?: (proj: GameProjectEntry) => void;
+  onSaveCustomSprite?: (sprite: CustomSpriteDef) => void;
+  onDeleteCustomSprite?: (spriteId: string) => void;
+  onExportProjectCartridge?: (proj: GameProjectEntry) => void;
   onUpdateHeroNames: (kiraName: string, mochiName: string) => void;
   onSaveNpcOverride: (npcId: string, override: CustomNpcOverride | null) => void;
   onSaveMainQuest: (stageId: StageId, data: CustomStageMissionData | null) => void;
   onSaveSideQuest: (questId: string, data: Partial<SideQuestDef> | null) => void;
   onBack: () => void;
+  isPortrait?: boolean;
+  orientationMode?: DisplayOrientationMode;
+  onCycleOrientation?: () => void;
+  initialTab?: StudioTab;
+  initialOpenTemplateModal?: boolean;
+  deepLinkNonce?: number;
 }
 
 type EditorMode =
@@ -151,7 +217,7 @@ type EditorMode =
   | 'area_copy'
   | 'erase';
 
-type StudioTab = 'palette' | 'layers' | 'theme' | 'characters' | 'missions';
+export type StudioTab = 'palette' | 'layers' | 'rules' | 'theme' | 'characters' | 'missions' | 'projects';
 
 interface AreaBox {
   x1: number;
@@ -177,12 +243,23 @@ interface AreaClipboardData {
   portals: NonNullable<LevelConfig['portals']>;
   animals: NonNullable<LevelConfig['animals']>;
   bosses: NonNullable<LevelConfig['bosses']>;
+  checkpoints: NonNullable<LevelConfig['checkpoints']>;
+  warps: NonNullable<LevelConfig['warps']>;
+  switches: NonNullable<LevelConfig['switches']>;
+  doors: NonNullable<LevelConfig['doors']>;
+  triggerZones: NonNullable<LevelConfig['triggerZones']>;
+  customObjects: NonNullable<LevelConfig['customObjects']>;
 }
+
+const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25] as const;
+const SNAP_STEPS = [0, 12, 24, 48] as const;
 
 const PALETTE_CATEGORIES: EditorPaletteCategory[] = [
   'Candi & Alam',
   'Pohon & Tanaman',
   'Platform & Blok',
+  'Mekanik Platformer',
+  'Logika & Pemicu',
   'Rintangan & Ranjau',
   'Teka-Teki & Gerbang',
   'Item & Koleksi',
@@ -207,11 +284,41 @@ const ALL_ENEMY_POOL_OPTIONS: Array<{ id: EnemySpriteId; label: string }> = [
 
 const NPC_IDS = Object.keys(NPC_PROFILES);
 
+function CustomSpriteThumb({
+  sprite,
+  scale = 2,
+}: {
+  sprite: CustomSpriteDef;
+  scale?: number;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const rendered = renderCustomSpriteToCanvas(sprite, 0, scale);
+    ctx.drawImage(rendered, 0, 0);
+  }, [sprite, scale]);
+  return (
+    <canvas
+      ref={ref}
+      width={16 * scale}
+      height={16 * scale}
+      className="pixelated block"
+    />
+  );
+}
+
 export function EnvironmentEditor({
   initialStage,
   customLevels,
   customWorlds = [],
   initialCustomWorldId = null,
+  gameProjects = [],
+  customSprites = [],
   rpgState,
   onSaveStageLevel,
   onResetStageLevel,
@@ -219,11 +326,23 @@ export function EnvironmentEditor({
   onSaveCustomWorld,
   onDeleteCustomWorld,
   onPlayCustomWorld,
+  onSaveGameProject,
+  onDeleteGameProject,
+  onOpenGameProjectCover,
+  onSaveCustomSprite,
+  onDeleteCustomSprite,
+  onExportProjectCartridge,
   onUpdateHeroNames,
   onSaveNpcOverride,
   onSaveMainQuest,
   onSaveSideQuest,
   onBack,
+  isPortrait = false,
+  orientationMode = 'auto',
+  onCycleOrientation,
+  initialTab = 'palette',
+  initialOpenTemplateModal = false,
+  deepLinkNonce = 0,
 }: EnvironmentEditorProps) {
   const initialWorldEntry = initialCustomWorldId
     ? customWorlds.find((w) => w.id === initialCustomWorldId) || null
@@ -238,7 +357,7 @@ export function EnvironmentEditor({
   const [customWorldName, setCustomWorldName] = useState<string>(
     initialWorldEntry ? initialWorldEntry.name : ''
   );
-  const [showCreateWorldModal, setShowCreateWorldModal] = useState(false);
+  const [showCreateWorldModal, setShowCreateWorldModal] = useState(initialOpenTemplateModal);
   const [newWorldNameInput, setNewWorldNameInput] = useState('');
   const [newWorldTemplate, setNewWorldTemplate] = useState<WorldTemplateDef['id']>('kosong');
   const [newWorldEmptyFloor, setNewWorldEmptyFloor] = useState(false);
@@ -250,9 +369,10 @@ export function EnvironmentEditor({
     )
   );
   const [mode, setMode] = useState<EditorMode>('select');
-  const [studioTab, setStudioTab] = useState<StudioTab>('palette');
+  const [studioTab, setStudioTab] = useState<StudioTab>(initialTab);
   const [paletteCat, setPaletteCat] = useState<EditorPaletteCategory>('Candi & Alam');
   const [activeBrush, setActiveBrush] = useState<EditorPaletteItem>(EDITOR_PALETTE[0]);
+  const [placingCustomSpriteId, setPlacingCustomSpriteId] = useState<string | null>(null);
   const [brushScale, setBrushScale] = useState<number>(PIXEL_SCALE);
   const [activeBiomeBrush, setActiveBiomeBrush] = useState<BiomeTileType | 'pit'>('grass');
   const [tileEraseSubmode, setTileEraseSubmode] = useState(false);
@@ -270,7 +390,9 @@ export function EnvironmentEditor({
   const setSelection = (sel: SelectionRef | null) => {
     setSelectedItems(sel ? [sel] : []);
   };
-  const [snapGrid, setSnapGrid] = useState(true);
+  const [snapStep, setSnapStep] = useState<(typeof SNAP_STEPS)[number]>(12);
+  const snapGrid = snapStep > 0;
+  const [zoom, setZoom] = useState<number>(1);
   const [cameraX, setCameraX] = useState(0);
   const [cameraY, setCameraY] = useState(0);
   const [cameraFollowChar, setCameraFollowChar] = useState<boolean>(() => {
@@ -280,6 +402,107 @@ export function EnvironmentEditor({
     return initLvl.cameraFollow ?? true;
   });
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [quickPlayMode, setQuickPlayMode] = useState<'none' | 'spawn' | 'camera'>('none');
+  const [quickPlayDebug, setQuickPlayDebug] = useState(false);
+  const [playtestNonce, setPlaytestNonce] = useState(1);
+  const [showPixelArtModal, setShowPixelArtModal] = useState(false);
+  const [showValidatorDrawer, setShowValidatorDrawer] = useState(false);
+  const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
+  const [bgmPreviewing, setBgmPreviewing] = useState(false);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapDraggingRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      soundFX.stopBgm();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (deepLinkNonce > 0) {
+      setStudioTab(initialTab);
+      if (initialOpenTemplateModal) {
+        setShowCreateWorldModal(true);
+      }
+    }
+  }, [deepLinkNonce, initialOpenTemplateModal, initialTab]);
+
+  // Game Project Builder State
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+    () => gameProjects[0]?.id ?? null
+  );
+  const [projectForm, setProjectForm] = useState<GameProjectEntry>(() => {
+    if (gameProjects[0]) {
+      return {
+        ...gameProjects[0],
+        hero: { ...gameProjects[0].hero },
+        stages: gameProjects[0].stages.map((s) => ({ ...s })),
+      };
+    }
+    return createDefaultGameProject(
+      'Petualangan Baruku',
+      getResolvedKiraName(rpgState),
+      customWorlds[0] ? [customWorlds[0].id] : []
+    );
+  });
+
+  // Undo / Redo History Stacks (capped at 40 snapshots)
+  const historyPastRef = useRef<LevelConfig[]>([]);
+  const historyFutureRef = useRef<LevelConfig[]>([]);
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
+  const draftRef = useRef<LevelConfig>(draft);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  const syncHistoryCounts = () => {
+    setHistoryCounts({
+      past: historyPastRef.current.length,
+      future: historyFutureRef.current.length,
+    });
+  };
+
+  const resetHistory = () => {
+    historyPastRef.current = [];
+    historyFutureRef.current = [];
+    syncHistoryCounts();
+  };
+
+  const pushUndoSnapshot = (snapshot?: LevelConfig) => {
+    const snap = cloneLevelConfig(snapshot ?? draftRef.current);
+    historyPastRef.current = [...historyPastRef.current.slice(-39), snap];
+    historyFutureRef.current = [];
+    syncHistoryCounts();
+  };
+
+  const handleUndo = () => {
+    if (historyPastRef.current.length === 0) return;
+    soundFX.interact();
+    const prevSnap = historyPastRef.current[historyPastRef.current.length - 1];
+    historyPastRef.current = historyPastRef.current.slice(0, -1);
+    historyFutureRef.current = [cloneLevelConfig(draftRef.current), ...historyFutureRef.current].slice(
+      0,
+      40
+    );
+    draftRef.current = prevSnap;
+    setDraft(prevSnap);
+    setSelectedItems([]);
+    syncHistoryCounts();
+    setStatusToast('Undo diterapkan!');
+  };
+
+  const handleRedo = () => {
+    if (historyFutureRef.current.length === 0) return;
+    soundFX.interact();
+    const nextSnap = historyFutureRef.current[0];
+    historyFutureRef.current = historyFutureRef.current.slice(1);
+    historyPastRef.current = [...historyPastRef.current.slice(-39), cloneLevelConfig(draftRef.current)];
+    draftRef.current = nextSnap;
+    setDraft(nextSnap);
+    setSelectedItems([]);
+    syncHistoryCounts();
+    setStatusToast('Redo diterapkan!');
+  };
 
   // Character & Dialog Editor State
   const [kiraNameInput, setKiraNameInput] = useState(() => getResolvedKiraName(rpgState));
@@ -311,6 +534,9 @@ export function EnvironmentEditor({
   const lastPaintedCellRef = useRef<string | null>(null);
   const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
   const selectMarqueeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const dragStartSnapshotRef = useRef<LevelConfig | null>(null);
+  const dragDidMutateRef = useRef<boolean>(false);
+  const activeHandleRef = useRef<CanvasHandleDef | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
     startWx: number;
@@ -344,7 +570,9 @@ export function EnvironmentEditor({
     const nextLvl = cloneLevelConfig(customLevels[nextStage] ?? LEVELS[nextStage]);
     setActiveWorldId(null);
     setStageId(nextStage);
+    draftRef.current = nextLvl;
     setDraft(nextLvl);
+    resetHistory();
     setSelection(null);
     setAreaBox(null);
     setPasteMode(false);
@@ -360,7 +588,9 @@ export function EnvironmentEditor({
     setActiveWorldId(entry.id);
     setActiveTemplateId(entry.templateId);
     setCustomWorldName(entry.name);
+    draftRef.current = nextLvl;
     setDraft(nextLvl);
+    resetHistory();
     setSelection(null);
     setAreaBox(null);
     setPasteMode(false);
@@ -399,7 +629,10 @@ export function EnvironmentEditor({
     setActiveWorldId(created.id);
     setActiveTemplateId(created.templateId);
     setCustomWorldName(created.name);
-    setDraft(cloneLevelConfig(created.level));
+    const clonedCreated = cloneLevelConfig(created.level);
+    draftRef.current = clonedCreated;
+    setDraft(clonedCreated);
+    resetHistory();
     setSelection(null);
     setAreaBox(null);
     setPasteMode(false);
@@ -458,7 +691,7 @@ export function EnvironmentEditor({
     );
   };
 
-  const snapVal = (v: number) => (snapGrid ? Math.round(v / 12) * 12 : Math.round(v));
+  const snapVal = (v: number) => (snapStep > 0 ? Math.round(v / snapStep) * snapStep : Math.round(v));
 
   const ensureCustomTerrainLevel = (lvl: LevelConfig): LevelConfig => {
     if (lvl.customTerrain) {
@@ -661,6 +894,39 @@ export function EnvironmentEditor({
           maxX: bs.maxX - snapOriginX,
           dropCollectible: bs.dropCollectible ? { ...bs.dropCollectible } : undefined,
         })),
+      checkpoints: (draft.checkpoints || [])
+        .filter((cp) => insideBox(cp.x, cp.y, cp.spriteId, getEffectiveScale(cp)))
+        .map((cp) => ({ ...cp, x: cp.x - snapOriginX, y: cp.y - snapOriginY })),
+      warps: (draft.warps || [])
+        .filter((wp) => insideBox(wp.x, wp.y, wp.spriteId, getEffectiveScale(wp)))
+        .map((wp) => ({ ...wp, x: wp.x - snapOriginX, y: wp.y - snapOriginY, targetWarpId: undefined })),
+      switches: (draft.switches || [])
+        .filter((sw) => insideBox(sw.x, sw.y, sw.spriteId, getEffectiveScale(sw)))
+        .map((sw) => ({ ...sw, x: sw.x - snapOriginX, y: sw.y - snapOriginY })),
+      doors: (draft.doors || [])
+        .filter((dr) => insideBox(dr.x, dr.y, dr.spriteId, getEffectiveScale(dr)))
+        .map((dr) => ({ ...dr, x: dr.x - snapOriginX, y: dr.y - snapOriginY })),
+      triggerZones: (draft.triggerZones || [])
+        .filter((tz) => {
+          const cx = tz.x + (tz.width || 96) / 2;
+          const cy = tz.y + (tz.height || 96) / 2;
+          return cx >= minX && cx <= maxX && cy >= minY && cy <= maxY;
+        })
+        .map((tz) => ({ ...tz, x: tz.x - snapOriginX, y: tz.y - snapOriginY })),
+      customObjects: (draft.customObjects || [])
+        .filter((co) => {
+          const sz = 16 * getEffectiveScale(co);
+          const cx = co.x + sz / 2;
+          const cy = co.y + sz / 2;
+          return cx >= minX && cx <= maxX && cy >= minY && cy <= maxY;
+        })
+        .map((co) => ({
+          ...co,
+          x: co.x - snapOriginX,
+          y: co.y - snapOriginY,
+          minX: typeof co.minX === 'number' ? co.minX - snapOriginX : undefined,
+          maxX: typeof co.maxX === 'number' ? co.maxX - snapOriginX : undefined,
+        })),
     };
 
     const objTotal =
@@ -674,7 +940,13 @@ export function EnvironmentEditor({
       clip.gates.length +
       clip.portals.length +
       clip.animals.length +
-      clip.bosses.length;
+      clip.bosses.length +
+      clip.checkpoints.length +
+      clip.warps.length +
+      clip.switches.length +
+      clip.doors.length +
+      clip.triggerZones.length +
+      clip.customObjects.length;
 
     setAreaClipboard(clip);
     setPasteMode(true);
@@ -697,6 +969,7 @@ export function EnvironmentEditor({
     const stampUid = `${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`;
 
     soundFX.correct();
+    pushUndoSnapshot();
     setDraft((prev) => {
       const base0 = ensureCustomTerrainLevel(prev);
       const neededWidth = destOriginX + areaClipboard.widthPx + 120;
@@ -844,6 +1117,62 @@ export function EnvironmentEditor({
                 : Math.min(base.worldWidth - 20, destOriginX + bs.maxX),
           })),
         ],
+        checkpoints: [
+          ...(base.checkpoints || []),
+          ...(areaClipboard.checkpoints || []).map((cp, i) => ({
+            ...cp,
+            id: `cp-cp-${stampUid}-${i}`,
+            x: clampDestX(destOriginX + cp.x, 24),
+            y: clampDestY(destOriginY + cp.y, 24),
+          })),
+        ],
+        warps: [
+          ...(base.warps || []),
+          ...(areaClipboard.warps || []).map((wp, i) => ({
+            ...wp,
+            id: `cp-wp-${stampUid}-${i}`,
+            x: clampDestX(destOriginX + wp.x, 36),
+            y: clampDestY(destOriginY + wp.y, 36),
+          })),
+        ],
+        switches: [
+          ...(base.switches || []),
+          ...(areaClipboard.switches || []).map((sw, i) => ({
+            ...sw,
+            id: `cp-sw-${stampUid}-${i}`,
+            x: clampDestX(destOriginX + sw.x, 36),
+            y: clampDestY(destOriginY + sw.y, 36),
+          })),
+        ],
+        doors: [
+          ...(base.doors || []),
+          ...(areaClipboard.doors || []).map((dr, i) => ({
+            ...dr,
+            id: `cp-dr-${stampUid}-${i}`,
+            x: clampDestX(destOriginX + dr.x, 36),
+            y: clampDestY(destOriginY + dr.y, 48),
+          })),
+        ],
+        triggerZones: [
+          ...(base.triggerZones || []),
+          ...(areaClipboard.triggerZones || []).map((tz, i) => ({
+            ...tz,
+            id: `cp-tz-${stampUid}-${i}`,
+            x: clampDestX(destOriginX + tz.x, tz.width || 96),
+            y: clampDestY(destOriginY + tz.y, tz.height || 96),
+          })),
+        ],
+        customObjects: [
+          ...(base.customObjects || []),
+          ...(areaClipboard.customObjects || []).map((co, i) => ({
+            ...co,
+            id: `cp-co-${stampUid}-${i}`,
+            x: clampDestX(destOriginX + co.x, 32),
+            y: clampDestY(destOriginY + co.y, 32),
+            minX: typeof co.minX === 'number' ? clampDestX(destOriginX + co.minX, 32) : undefined,
+            maxX: typeof co.maxX === 'number' ? clampDestX(destOriginX + co.maxX, 32) : undefined,
+          })),
+        ],
       };
     });
     setStatusToast('Area berhasil ditempel ke lokasi baru!');
@@ -886,9 +1215,15 @@ export function EnvironmentEditor({
           // 1. Seasonal Detailed Parallax Backdrop (infinite 2D parallax!)
           drawDetailedBackdrop(ctx, draft, cameraX, t, previewWeather, 'rgba(0,0,0,0)', activeSeason, cameraY);
 
-          // 2. Terrain Grid (rendered in screen space because drawTerrainGrid subtracts cameraX & cameraY)
+          const viewWorldW = VIEWPORT_W / zoom;
+          const viewWorldH = VIEWPORT_H / zoom;
+
+          ctx.save();
+          ctx.scale(zoom, zoom);
+
+          // 2. Terrain Grid (rendered in scaled viewport space)
           if (draft.customTerrain) {
-            drawTerrainGrid(ctx, draft, cameraX, t, activeSeason, cameraY);
+            drawTerrainGrid(ctx, draft, cameraX, t, activeSeason, cameraY, zoom);
           }
 
           ctx.save();
@@ -898,8 +1233,8 @@ export function EnvironmentEditor({
           if (!draft.customTerrain) {
             const tileSize = TILE_GRID_SIZE;
             const startTile = Math.floor(cameraX / tileSize) * tileSize;
-            const floorBottom = Math.max(VIEWPORT_H, cameraY + VIEWPORT_H + 40);
-            for (let gx = startTile; gx < cameraX + VIEWPORT_W + tileSize; gx += tileSize) {
+            const floorBottom = Math.max(viewWorldH, cameraY + viewWorldH + 40);
+            for (let gx = startTile; gx < cameraX + viewWorldW + tileSize; gx += tileSize) {
               if (!draft.unlimitedSpace && (gx < 0 || gx >= draft.worldWidth)) continue;
               drawLivingSprite(ctx, draft.groundTileId, 0, gx, GROUND_Y, {
                 scale: PIXEL_SCALE,
@@ -923,7 +1258,7 @@ export function EnvironmentEditor({
               }
             }
             const startGx = Math.floor(cameraX / TILE_GRID_SIZE);
-            const endGx = Math.ceil((cameraX + VIEWPORT_W) / TILE_GRID_SIZE);
+            const endGx = Math.ceil((cameraX + viewWorldW) / TILE_GRID_SIZE);
             const maxCol = Math.ceil(draft.worldWidth / TILE_GRID_SIZE);
             for (let gx = startGx; gx <= endGx; gx++) {
               if (!draft.unlimitedSpace && (gx < 0 || (!draft.unlimitedWorld && gx >= maxCol))) continue;
@@ -934,26 +1269,34 @@ export function EnvironmentEditor({
             }
           }
 
-          // Optional Editor 48x48 Grid Overlay (covers any X and Y in 360°!)
+          // Optional Editor Grid Overlay (covers any X and Y in 360°!)
           const showFullGrid =
             snapGrid || mode === 'biome_segment' || mode === 'tile_grid' || mode === 'area_copy';
           if (showFullGrid) {
+            const gridInterval =
+              mode === 'tile_grid' || mode === 'biome_segment' || mode === 'area_copy'
+                ? TILE_GRID_SIZE
+                : snapStep > 0
+                  ? snapStep
+                  : TILE_GRID_SIZE;
             ctx.strokeStyle =
               mode === 'tile_grid' || mode === 'biome_segment' || mode === 'area_copy'
                 ? 'rgba(59, 47, 74, 0.16)'
-                : 'rgba(59, 47, 74, 0.06)';
-            ctx.lineWidth = 1;
-            const startGridX = Math.floor(cameraX / TILE_GRID_SIZE) * TILE_GRID_SIZE;
-            const endGridX = cameraX + VIEWPORT_W + TILE_GRID_SIZE;
-            const startGridY = Math.floor(cameraY / TILE_GRID_SIZE) * TILE_GRID_SIZE;
-            const endGridY = cameraY + VIEWPORT_H + TILE_GRID_SIZE;
-            for (let gx = startGridX; gx < endGridX; gx += TILE_GRID_SIZE) {
+                : gridInterval === 48
+                  ? 'rgba(59, 47, 74, 0.12)'
+                  : 'rgba(59, 47, 74, 0.05)';
+            ctx.lineWidth = 1 / zoom;
+            const startGridX = Math.floor(cameraX / gridInterval) * gridInterval;
+            const endGridX = cameraX + viewWorldW + gridInterval;
+            const startGridY = Math.floor(cameraY / gridInterval) * gridInterval;
+            const endGridY = cameraY + viewWorldH + gridInterval;
+            for (let gx = startGridX; gx < endGridX; gx += gridInterval) {
               ctx.beginPath();
               ctx.moveTo(gx, startGridY);
               ctx.lineTo(gx, endGridY);
               ctx.stroke();
             }
-            for (let gy = startGridY; gy < endGridY; gy += TILE_GRID_SIZE) {
+            for (let gy = startGridY; gy < endGridY; gy += gridInterval) {
               ctx.beginPath();
               ctx.moveTo(startGridX, gy);
               ctx.lineTo(endGridX, gy);
@@ -961,7 +1304,7 @@ export function EnvironmentEditor({
             }
             // Highlight base Mario ground line (GROUND_Y = 384)
             ctx.strokeStyle = 'rgba(22, 163, 74, 0.38)';
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 2 / zoom;
             ctx.beginPath();
             ctx.moveTo(startGridX, GROUND_Y);
             ctx.lineTo(endGridX, GROUND_Y);
@@ -985,11 +1328,11 @@ export function EnvironmentEditor({
 
           // World End Boundary Line (auto-extends in Unlimited mode)
           ctx.strokeStyle = draft.unlimitedWorld ? '#0F766E' : '#FF6B8B';
-          ctx.lineWidth = 3;
+          ctx.lineWidth = 3 / zoom;
           ctx.setLineDash([6, 4]);
           ctx.beginPath();
-          ctx.moveTo(draft.worldWidth, 0);
-          ctx.lineTo(draft.worldWidth, VIEWPORT_H);
+          ctx.moveTo(draft.worldWidth, Math.min(0, cameraY));
+          ctx.lineTo(draft.worldWidth, Math.max(VIEWPORT_H, cameraY + viewWorldH));
           ctx.stroke();
           ctx.setLineDash([]);
           if (draft.unlimitedWorld) {
@@ -1012,6 +1355,16 @@ export function EnvironmentEditor({
           const anById = indexById<NonNullable<LevelConfig['animals']>[number]>(draft.animals || []);
           const enById = indexById<LevelConfig['enemies'][number]>(draft.enemies);
           const bsById = indexById<NonNullable<LevelConfig['bosses']>[number]>(draft.bosses || []);
+          const hzById = indexById<NonNullable<LevelConfig['hazards']>[number]>(draft.hazards || []);
+          const wpById = indexById<NonNullable<LevelConfig['warps']>[number]>(draft.warps || []);
+          const cpById = indexById<NonNullable<LevelConfig['checkpoints']>[number]>(
+            draft.checkpoints || []
+          );
+          const swById = indexById<SwitchPlacement>(draft.switches || []);
+          const drById = indexById<DoorPlacement>(draft.doors || []);
+          const tzById = indexById<TriggerZonePlacement>(draft.triggerZones || []);
+          const coById = indexById<CustomObjectPlacement>(draft.customObjects || []);
+          const customSpriteMap = new Map(customSprites.map((s) => [s.id, s]));
 
           const renderOrderedEntity = (ent: OrderedEntityInfo) => {
             const isSel = selectedKeySet.has(selectionKey(ent.sel));
@@ -1179,11 +1532,144 @@ export function EnvironmentEditor({
                 bobY: Math.sin(t * 3.5 + ent.x * 0.04) * 3,
               });
             } else if (ent.kind === 'hazard') {
+              const hz = hzById[ent.id];
               drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 4), ent.x, ent.y, {
                 scale: ent.scale,
                 seasonId: activeSeason,
                 time: t,
               });
+              if (hz?.motionPattern && hz.motionPattern !== 'static') {
+                const range = Math.max(24, hz.motionRange ?? 64);
+                const cx = ent.x + ent.w / 2;
+                const cy = ent.y + ent.h / 2;
+                ctx.save();
+                ctx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([4, 3]);
+                if (hz.motionPattern === 'vertical_bounce') {
+                  ctx.beginPath();
+                  ctx.moveTo(cx, cy - range);
+                  ctx.lineTo(cx, cy + range);
+                  ctx.stroke();
+                } else if (hz.motionPattern === 'horizontal_patrol') {
+                  ctx.beginPath();
+                  ctx.moveTo(cx - range, cy);
+                  ctx.lineTo(cx + range, cy);
+                  ctx.stroke();
+                } else if (hz.motionPattern === 'circular_orbit') {
+                  ctx.beginPath();
+                  ctx.arc(cx, cy, range, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+                ctx.restore();
+              }
+            } else if (ent.kind === 'checkpoint') {
+              const cp = cpById[ent.id];
+              drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 3), ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              ctx.fillStyle = '#16A34A';
+              ctx.fillRect(ent.x, ent.y - 14, Math.max(46, ent.w), 12);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 8px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(
+                (cp?.label || 'CEKPOIN').slice(0, 8),
+                ent.x + Math.max(46, ent.w) / 2,
+                ent.y - 5
+              );
+            } else if (ent.kind === 'warp') {
+              const wp = wpById[ent.id];
+              drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 4), ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              ctx.fillStyle = '#0284C7';
+              ctx.fillRect(ent.x, ent.y - 15, Math.max(48, ent.w), 13);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 8px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(
+                `WARP:${(wp?.warpCode || 'A').slice(0, 4)}`,
+                ent.x + Math.max(48, ent.w) / 2,
+                ent.y - 5
+              );
+            } else if (ent.kind === 'switch') {
+              const sw = swById[ent.id];
+              drawLivingSprite(ctx, ent.spriteId, 0, ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              ctx.fillStyle = '#EA580C';
+              ctx.fillRect(ent.x, ent.y - 14, Math.max(44, ent.w), 12);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 8px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(
+                `CH:${sw?.channelId || 'A'}`,
+                ent.x + Math.max(44, ent.w) / 2,
+                ent.y - 5
+              );
+            } else if (ent.kind === 'door') {
+              const dr = drById[ent.id];
+              drawLivingSprite(ctx, ent.spriteId, 0, ent.x, ent.y, {
+                scale: ent.scale,
+                seasonId: activeSeason,
+                time: t,
+              });
+              ctx.fillStyle = dr?.openBy === 'key' ? '#D97706' : '#7C3AED';
+              ctx.fillRect(ent.x, ent.y - 14, Math.max(54, ent.w), 12);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 8px monospace';
+              ctx.textAlign = 'center';
+              const tag =
+                dr?.openBy === 'key'
+                  ? `KUNCI:${(dr.keyColor || 'gold').slice(0, 4).toUpperCase()}`
+                  : `PINTU:${dr?.channelId || 'A'}`;
+              ctx.fillText(tag, ent.x + Math.max(54, ent.w) / 2, ent.y - 5);
+            } else if (ent.kind === 'triggerZone') {
+              const tz = tzById[ent.id];
+              ctx.save();
+              ctx.fillStyle = 'rgba(124, 58, 237, 0.16)';
+              ctx.fillRect(ent.x, ent.y, ent.w, ent.h);
+              ctx.strokeStyle = '#7C3AED';
+              ctx.lineWidth = 2;
+              ctx.setLineDash([6, 4]);
+              ctx.strokeRect(ent.x, ent.y, ent.w, ent.h);
+              ctx.setLineDash([]);
+              ctx.fillStyle = '#7C3AED';
+              ctx.fillRect(ent.x, ent.y - 15, Math.min(120, Math.max(66, ent.w)), 14);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 8px monospace';
+              ctx.textAlign = 'center';
+              const tzLabel =
+                tz?.actionType === 'weather_shift'
+                  ? 'ZONA CUACA'
+                  : tz?.actionType === 'camera_focus'
+                    ? 'ZONA KAMERA'
+                    : 'ZONA DIALOG';
+              ctx.fillText(
+                tzLabel,
+                ent.x + Math.min(120, Math.max(66, ent.w)) / 2,
+                ent.y - 5
+              );
+              ctx.restore();
+            } else if (ent.kind === 'customObject') {
+              const co = coById[ent.id];
+              const cspr = co ? customSpriteMap.get(co.customSpriteId) : undefined;
+              if (cspr) {
+                const c = renderCustomSpriteToCanvas(cspr, Math.floor(t * 3), ent.scale);
+                ctx.drawImage(c, Math.round(ent.x), Math.round(ent.y));
+              } else {
+                ctx.fillStyle = '#E2E8F0';
+                ctx.fillRect(ent.x, ent.y, ent.w, ent.h);
+                ctx.strokeStyle = '#3B2F4A';
+                ctx.strokeRect(ent.x, ent.y, ent.w, ent.h);
+              }
             } else {
               drawLivingSprite(ctx, ent.spriteId, Math.floor(t * 3), ent.x, ent.y, {
                 scale: ent.scale,
@@ -1256,6 +1742,43 @@ export function EnvironmentEditor({
             if (ent.layer === 'fg') renderOrderedEntity(ent);
           }
 
+          // Interactive Control Handles for single selected entity in Select mode
+          if (mode === 'select' && selectedItems.length === 1) {
+            const handles = getEntityControlHandles(draft, selectedItems[0]);
+            for (const h of handles) {
+              ctx.save();
+              ctx.strokeStyle = h.color;
+              ctx.lineWidth = 2 / zoom;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath();
+              ctx.moveTo(h.anchorX, h.anchorY);
+              ctx.lineTo(h.x, h.y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              const r = 7.5 / zoom;
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fill();
+              ctx.lineWidth = 3 / zoom;
+              ctx.strokeStyle = h.color;
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, r * 0.42, 0, Math.PI * 2);
+              ctx.fillStyle = '#3B2F4A';
+              ctx.fill();
+
+              ctx.fillStyle = h.color;
+              ctx.fillRect(h.x - 32 / zoom, h.y - 22 / zoom, 64 / zoom, 13 / zoom);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = `bold ${Math.round(8 / zoom)}px monospace`;
+              ctx.textAlign = 'center';
+              ctx.fillText(h.label, h.x, h.y - 12 / zoom);
+              ctx.restore();
+            }
+          }
+
           // Group / Multi-Select Purple Bounding Box
           if (selectedItems.length > 1) {
             const grpBounds = getSelectionBounds(draft, selectedItems);
@@ -1289,9 +1812,28 @@ export function EnvironmentEditor({
             if (mode === 'place') {
               const hx = snapVal(hxRaw);
               const hy = snapVal(hyRaw);
-              if (activeBrush.kind === 'water') {
+              const placingCustomSpr = placingCustomSpriteId
+                ? customSpriteMap.get(placingCustomSpriteId)
+                : undefined;
+              if (placingCustomSpr) {
+                const sz = 16 * brushScale;
+                const c = renderCustomSpriteToCanvas(placingCustomSpr, 0, brushScale);
+                ctx.save();
+                ctx.globalAlpha = 0.7;
+                ctx.drawImage(c, Math.round(hx - sz / 2), Math.round(hy - sz / 2));
+                ctx.restore();
+              } else if (activeBrush.kind === 'water') {
                 ctx.fillStyle = 'rgba(56, 189, 248, 0.5)';
                 ctx.fillRect(hx, GROUND_Y - 6, activeBrush.defaultWaterWidth || 200, 26);
+              } else if (activeBrush.kind === 'triggerZone') {
+                ctx.save();
+                ctx.fillStyle = 'rgba(124, 58, 237, 0.2)';
+                ctx.fillRect(hx - 48, hy - 48, 96, 96);
+                ctx.strokeStyle = '#7C3AED';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 4]);
+                ctx.strokeRect(hx - 48, hy - 48, 96, 96);
+                ctx.restore();
               } else {
                 const dims = getItemDims(activeBrush.spriteId, brushScale);
                 drawLegacySpr(ctx, activeBrush.spriteId, 0, hx - dims.w / 2, hy - dims.h / 2, 0.65, brushScale);
@@ -1425,6 +1967,7 @@ export function EnvironmentEditor({
           }
 
           ctx.restore();
+          ctx.restore();
         }
       }
       raf = requestAnimationFrame(render);
@@ -1440,20 +1983,104 @@ export function EnvironmentEditor({
     brushScale,
     cameraX,
     cameraY,
+    customSprites,
     draft,
     mode,
     pasteMode,
+    placingCustomSpriteId,
     selectMarqueeBox,
     selectedItems,
     snapGrid,
+    snapStep,
     tileEraseSubmode,
+    zoom,
   ]);
+
+  // Minimap Navigator Canvas Render
+  useEffect(() => {
+    const mini = minimapCanvasRef.current;
+    if (!mini) return;
+    const ctx = mini.getContext('2d');
+    if (!ctx) return;
+
+    const mw = mini.width;
+    const mh = mini.height;
+    const spanW = Math.max(draft.worldWidth, cameraX + VIEWPORT_W / zoom, draft.goalX + 120, 1200);
+    const scaleX = mw / spanW;
+    const minY = Math.min(0, cameraY, ...(draft.blocks || []).map((b) => b.y), draft.spawnY ?? 0);
+    const spanH = Math.max(VIEWPORT_H, VIEWPORT_H - minY);
+    const scaleY = mh / spanH;
+
+    ctx.clearRect(0, 0, mw, mh);
+    ctx.fillStyle = draft.skyColor || '#DDF2FD';
+    ctx.fillRect(0, 0, mw, mh);
+
+    // Base floor strip
+    if (!draft.customTerrain) {
+      ctx.fillStyle = '#86EFAC';
+      ctx.fillRect(0, (GROUND_Y - minY) * scaleY, mw, 8);
+    } else {
+      for (const t of draft.terrainTiles || []) {
+        ctx.fillStyle =
+          t.tileType === 'fire'
+            ? '#FB923C'
+            : t.tileType === 'water' || t.tileType === 'waterfall'
+              ? '#38BDF8'
+              : '#4ADE80';
+        ctx.fillRect(
+          t.gx * TILE_GRID_SIZE * scaleX,
+          (t.gy * TILE_GRID_SIZE - minY) * scaleY,
+          Math.max(2, TILE_GRID_SIZE * scaleX),
+          Math.max(2, TILE_GRID_SIZE * scaleY)
+        );
+      }
+    }
+
+    // Blocks & moving platforms
+    ctx.fillStyle = '#C6996E';
+    for (const b of draft.blocks) {
+      ctx.fillRect(b.x * scaleX, (b.y - minY) * scaleY, Math.max(3, 48 * scaleX), 3);
+    }
+    ctx.fillStyle = '#0EA5E9';
+    for (const mp of draft.movingPlatforms || []) {
+      ctx.fillRect(mp.x * scaleX, (mp.y - minY) * scaleY, Math.max(4, 48 * scaleX), 3);
+    }
+
+    // Switches & Doors
+    ctx.fillStyle = '#EA580C';
+    for (const sw of draft.switches || []) {
+      ctx.fillRect(sw.x * scaleX, (sw.y - minY) * scaleY, 3, 4);
+    }
+    ctx.fillStyle = '#7C3AED';
+    for (const dr of draft.doors || []) {
+      ctx.fillRect(dr.x * scaleX, (dr.y - minY) * scaleY, 3, 6);
+    }
+
+    // Spawn & Goal markers
+    const spY = typeof draft.spawnY === 'number' ? draft.spawnY : GROUND_Y - 64;
+    ctx.fillStyle = '#0284C7';
+    ctx.fillRect(draft.spawnX * scaleX - 2, (spY - minY) * scaleY - 2, 5, 6);
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(draft.goalX * scaleX - 2, (GROUND_Y - 64 - minY) * scaleY, 5, 7);
+
+    // Current Camera Viewport Rect
+    const vx = cameraX * scaleX;
+    const vy = (cameraY - minY) * scaleY;
+    const vw = (VIEWPORT_W / zoom) * scaleX;
+    const vh = (VIEWPORT_H / zoom) * scaleY;
+    ctx.strokeStyle = '#3B2F4A';
+    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.25)';
+    ctx.fillRect(vx, vy, vw, vh);
+    ctx.strokeRect(vx, vy, vw, vh);
+  }, [cameraX, cameraY, draft, zoom]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const vx = ((e.clientX - rect.left) / rect.width) * VIEWPORT_W;
     const vy = ((e.clientY - rect.top) / rect.height) * VIEWPORT_H;
-    return { wx: vx + cameraX, wy: vy + cameraY };
+    return { wx: vx / zoom + cameraX, wy: vy / zoom + cameraY };
   };
 
   const hitTestWorld = (wx: number, wy: number): { sel: SelectionRef; objX: number; objY: number } | null => {
@@ -1509,6 +2136,7 @@ export function EnvironmentEditor({
       return;
     }
     soundFX.bump();
+    pushUndoSnapshot();
     setDraft((prev) => deleteEntitiesFromLevel(prev, deletable));
     if (explicitSel) {
       const rmKey = selectionKey(explicitSel);
@@ -1523,6 +2151,8 @@ export function EnvironmentEditor({
 
     if (mode === 'biome_segment' || mode === 'tile_grid') {
       soundFX.interact();
+      dragStartSnapshotRef.current = cloneLevelConfig(draft);
+      dragDidMutateRef.current = true;
       terrainPaintingRef.current = true;
       lastPaintedCellRef.current = null;
       paintTerrainAt(wx, wy, mode);
@@ -1544,6 +2174,8 @@ export function EnvironmentEditor({
       if (hit) {
         deleteSelection(hit.sel);
       } else {
+        dragStartSnapshotRef.current = cloneLevelConfig(draft);
+        dragDidMutateRef.current = true;
         terrainPaintingRef.current = true;
         lastPaintedCellRef.current = null;
         eraseTerrainAt(wx, wy, e.shiftKey);
@@ -1553,7 +2185,49 @@ export function EnvironmentEditor({
 
     if (mode === 'place') {
       soundFX.coin();
+      pushUndoSnapshot();
       const uid = `${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`;
+      if (placingCustomSpriteId) {
+        const cspr = customSprites.find((s) => s.id === placingCustomSpriteId);
+        const sz = 16 * brushScale;
+        const nx = draft.unlimitedSpace
+          ? snapVal(wx - sz / 2)
+          : draft.unlimitedWorld
+            ? Math.max(8, snapVal(wx - sz / 2))
+            : Math.max(8, Math.min(draft.worldWidth - sz - 8, snapVal(wx - sz / 2)));
+        const rawY = wy - sz / 2;
+        const surfaceTop = findSafeSurfaceY(draft, nx + sz / 2, sz);
+        const nearGround = Math.abs(rawY - surfaceTop) < 26;
+        const ny = nearGround
+          ? surfaceTop
+          : draft.unlimitedSpace
+            ? snapVal(rawY)
+            : Math.min(VIEWPORT_H - sz - 4, snapVal(rawY));
+        const id = `cco-${uid}`;
+        const minX = Math.max(20, nx - 80);
+        const maxX = draft.unlimitedWorld ? nx + 80 : Math.min(draft.worldWidth - 60, nx + 80);
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + sz + 80),
+          customObjects: [
+            ...(prev.customObjects || []),
+            {
+              id,
+              customSpriteId: placingCustomSpriteId,
+              x: nx,
+              y: ny,
+              pixelScale: brushScale,
+              points: cspr?.role === 'collectible' ? 30 : undefined,
+              speed: cspr?.role === 'enemy' ? 65 : undefined,
+              minX: cspr?.role === 'enemy' ? minX : undefined,
+              maxX: cspr?.role === 'enemy' ? maxX : undefined,
+            },
+          ],
+        }));
+        setSelection({ kind: 'customObject', id });
+        return;
+      }
+
       if (activeBrush.kind === 'water') {
         const wWidth = activeBrush.defaultWaterWidth || 200;
         const nx = draft.unlimitedWorld
@@ -1571,7 +2245,10 @@ export function EnvironmentEditor({
         return;
       }
 
-      const dims = getItemDims(activeBrush.spriteId, brushScale);
+      const dims =
+        activeBrush.kind === 'triggerZone'
+          ? { w: 96, h: 96 }
+          : getItemDims(activeBrush.spriteId, brushScale);
       const nx = draft.unlimitedSpace
         ? snapVal(wx - dims.w / 2)
         : draft.unlimitedWorld
@@ -1579,14 +2256,79 @@ export function EnvironmentEditor({
           : Math.max(8, Math.min(draft.worldWidth - dims.w - 8, snapVal(wx - dims.w / 2)));
       const rawY = wy - dims.h / 2;
       const surfaceTop = findSafeSurfaceY(draft, nx + dims.w / 2, dims.h);
-      const nearGround = Math.abs(rawY - surfaceTop) < 26;
+      const nearGround = activeBrush.kind !== 'triggerZone' && Math.abs(rawY - surfaceTop) < 26;
       const ny = nearGround
         ? surfaceTop
         : draft.unlimitedSpace
           ? snapVal(rawY)
           : Math.min(VIEWPORT_H - dims.h - 4, snapVal(rawY));
 
-      if (activeBrush.kind === 'block') {
+      if (activeBrush.kind === 'switch') {
+        const id = `csw-${uid}`;
+        const sprId =
+          activeBrush.spriteId === 'logic_pelat_tekan' ? 'logic_pelat_tekan' : 'logic_tuas_saklar';
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
+          switches: [
+            ...(prev.switches || []),
+            {
+              id,
+              spriteId: sprId,
+              x: nx,
+              y: ny,
+              pixelScale: brushScale,
+              channelId: 'A',
+              mode: sprId === 'logic_pelat_tekan' ? 'hold' : 'toggle',
+              label: sprId === 'logic_pelat_tekan' ? 'Pelat A' : 'Tuas A',
+            },
+          ],
+        }));
+        setSelection({ kind: 'switch', id });
+      } else if (activeBrush.kind === 'door') {
+        const id = `cdr-${uid}`;
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
+          doors: [
+            ...(prev.doors || []),
+            {
+              id,
+              spriteId: 'logic_pintu_terkunci',
+              x: nx,
+              y: ny,
+              pixelScale: brushScale,
+              openBy: 'switch',
+              channelId: 'A',
+              keyColor: 'gold',
+              label: 'Pintu Saluran A',
+            },
+          ],
+        }));
+        setSelection({ kind: 'door', id });
+      } else if (activeBrush.kind === 'triggerZone') {
+        const id = `ctz-${uid}`;
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
+          triggerZones: [
+            ...(prev.triggerZones || []),
+            {
+              id,
+              spriteId: 'logic_zona_dialog',
+              x: nx,
+              y: ny,
+              width: 96,
+              height: 96,
+              actionType: 'dialog',
+              title: 'Catatan Petualang',
+              message: 'Hati-hati di depan ada jebakan dan sakelar tersembunyi!',
+              triggerOnce: true,
+            },
+          ],
+        }));
+        setSelection({ kind: 'triggerZone', id });
+      } else if (activeBrush.kind === 'block') {
         const id = `cblk-${uid}`;
         setDraft((prev) => ({
           ...prev,
@@ -1599,11 +2341,55 @@ export function EnvironmentEditor({
               x: nx,
               y: ny,
               pixelScale: brushScale,
+              breakable: activeBrush.defaultBreakable,
+              maxHits: activeBrush.defaultMaxHits,
+              bouncePower: activeBrush.defaultBouncePower,
+              oneWay: activeBrush.defaultOneWay,
+              crumble: activeBrush.defaultCrumble,
               rewardText: activeBrush.rewardText,
             },
           ],
         }));
         setSelection({ kind: 'block', id });
+      } else if (activeBrush.kind === 'checkpoint') {
+        const id = `ccp-${uid}`;
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
+          checkpoints: [
+            ...(prev.checkpoints || []),
+            {
+              id,
+              spriteId: 'item_checkpoint_flag',
+              x: nx,
+              y: ny,
+              pixelScale: brushScale,
+              label: `Cekpoin ${(prev.checkpoints || []).length + 1}`,
+            },
+          ],
+        }));
+        setSelection({ kind: 'checkpoint', id });
+      } else if (activeBrush.kind === 'warp') {
+        const id = `cwp-${uid}`;
+        const existingWarps = draft.warps || [];
+        const codeChar = String.fromCharCode(65 + Math.floor(existingWarps.length / 2) % 26);
+        setDraft((prev) => ({
+          ...prev,
+          worldWidth: ensureUnlimitedWidth(prev, nx + dims.w + 80),
+          warps: [
+            ...(prev.warps || []),
+            {
+              id,
+              spriteId: activeBrush.spriteId as WarpSpriteId,
+              x: nx,
+              y: ny,
+              pixelScale: brushScale,
+              warpCode: codeChar,
+              label: `Warp ${codeChar}`,
+            },
+          ],
+        }));
+        setSelection({ kind: 'warp', id });
       } else if (activeBrush.kind === 'collectible') {
         const id = `ccol-${uid}`;
         setDraft((prev) => ({
@@ -1620,6 +2406,7 @@ export function EnvironmentEditor({
               points: activeBrush.points || 25,
               consumableId: activeBrush.consumableId,
               isKey: activeBrush.isKey,
+              keyColor: activeBrush.keyColor,
             },
           ],
         }));
@@ -1845,6 +2632,20 @@ export function EnvironmentEditor({
       return;
     }
 
+    // Hit-test interactive canvas handles first when single item selected
+    if (selectedItems.length === 1) {
+      const handles = getEntityControlHandles(draft, selectedItems[0]);
+      const hitRadius = 15 / zoom;
+      const hitHandle = handles.find((h) => Math.hypot(wx - h.x, wy - h.y) <= hitRadius);
+      if (hitHandle) {
+        soundFX.interact();
+        activeHandleRef.current = hitHandle;
+        dragStartSnapshotRef.current = cloneLevelConfig(draft);
+        dragDidMutateRef.current = false;
+        return;
+      }
+    }
+
     const hit = hitTestWorld(wx, wy);
     if (hit) {
       soundFX.interact();
@@ -1876,6 +2677,8 @@ export function EnvironmentEditor({
 
       if (nextSelected.length > 0) {
         const origins = buildDragOrigins(draft, nextSelected);
+        dragStartSnapshotRef.current = cloneLevelConfig(draft);
+        dragDidMutateRef.current = false;
         dragStateRef.current = {
           active: origins.length > 0,
           startWx: wx,
@@ -1924,11 +2727,23 @@ export function EnvironmentEditor({
       return;
     }
 
+    if (activeHandleRef.current) {
+      const hdl = activeHandleRef.current;
+      const sx = snapVal(wx);
+      const sy = snapVal(wy);
+      dragDidMutateRef.current = true;
+      setDraft((prev) => applyHandleDrag(prev, hdl, sx, sy));
+      return;
+    }
+
     const drag = dragStateRef.current;
     if (!drag || !drag.active) return;
 
     const dx = snapVal(wx - drag.startWx);
     const dy = snapVal(wy - drag.startWy);
+    if (dx !== 0 || dy !== 0) {
+      dragDidMutateRef.current = true;
+    }
     setDraft((prev) => moveSelectionFromOrigins(prev, drag.origins, dx, dy));
   };
 
@@ -1953,9 +2768,15 @@ export function EnvironmentEditor({
         }
       }
     }
+    if (dragDidMutateRef.current && dragStartSnapshotRef.current) {
+      pushUndoSnapshot(dragStartSnapshotRef.current);
+    }
     if (draggedSpawn && cameraFollowChar) {
       followCharacterCamera(draft);
     }
+    dragStartSnapshotRef.current = null;
+    dragDidMutateRef.current = false;
+    activeHandleRef.current = null;
     selectMarqueeStartRef.current = null;
     setSelectMarqueeBox(null);
     dragStateRef.current = null;
@@ -1981,6 +2802,7 @@ export function EnvironmentEditor({
       return;
     }
     soundFX.coin();
+    pushUndoSnapshot();
     const selBounds = getSelectionBounds(draft, selectedItems.filter(isSelectableEntity));
     const tx = selBounds ? snapVal(selBounds.minX + offsetPx) : snapVal(cameraX + 120);
     const ty = selBounds
@@ -1998,6 +2820,7 @@ export function EnvironmentEditor({
     const bounds = getSelectionBounds(draft, selectedItems.filter(isSelectableEntity));
     if (!bounds) return;
     soundFX.coin();
+    pushUndoSnapshot();
     const { nextLevel, pastedSelections } = pasteClipboardEntities(
       draft,
       clip,
@@ -2016,6 +2839,7 @@ export function EnvironmentEditor({
       return;
     }
     soundFX.correct();
+    pushUndoSnapshot();
     const gid = `grp-${Date.now().toString(36)}`;
     setDraft((prev) => setEntitiesGroup(prev, selectable, gid));
     setStatusToast(`${selectable.length} objek berhasil digabung menjadi 1 grup!`);
@@ -2025,6 +2849,7 @@ export function EnvironmentEditor({
     const selectable = selectedItems.filter(isSelectableEntity);
     if (selectable.length === 0) return;
     soundFX.interact();
+    pushUndoSnapshot();
     setDraft((prev) => setEntitiesGroup(prev, selectable, undefined));
     setStatusToast('Grup objek dipisahkan kembali menjadi objek satuan.');
   };
@@ -2032,11 +2857,21 @@ export function EnvironmentEditor({
   const jumpCameraToSelection = (sel: SelectionRef) => {
     const r = getSelectionRect(draft, sel);
     if (!r) return;
-    panCameraTo(r.x - VIEWPORT_W / 2 + r.w / 2, r.y - VIEWPORT_H / 2 + r.h / 2);
+    panCameraTo(
+      r.x - VIEWPORT_W / (2 * zoom) + r.w / 2,
+      r.y - VIEWPORT_H / (2 * zoom) + r.h / 2
+    );
   };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (quickPlayMode !== 'none') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setQuickPlayMode('none');
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
@@ -2044,7 +2879,16 @@ export function EnvironmentEditor({
       }
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
-      if (mod && k === 'c') {
+      if (mod && k === 'z' && e.shiftKey) {
+        e.preventDefault();
+        handleRedo();
+      } else if (mod && k === 'z') {
+        e.preventDefault();
+        handleUndo();
+      } else if (mod && k === 'y') {
+        e.preventDefault();
+        handleRedo();
+      } else if (mod && k === 'c') {
         if (selectedItems.some(isSelectableEntity)) {
           e.preventDefault();
           copySelectedObjects();
@@ -2076,6 +2920,7 @@ export function EnvironmentEditor({
   });
 
   const clearTotalCanvas = () => {
+    pushUndoSnapshot();
     soundFX.bump();
     setDraft((prev) => ({
       ...prev,
@@ -2093,6 +2938,12 @@ export function EnvironmentEditor({
       animals: [],
       bosses: [],
       waterZones: [],
+      checkpoints: [],
+      warps: [],
+      switches: [],
+      doors: [],
+      triggerZones: [],
+      customObjects: [],
     }));
     setSelection(null);
     setAreaBox(null);
@@ -2100,6 +2951,7 @@ export function EnvironmentEditor({
   };
 
   const clearFloorOnly = () => {
+    pushUndoSnapshot();
     soundFX.bump();
     setDraft((prev) => ({
       ...prev,
@@ -2111,6 +2963,7 @@ export function EnvironmentEditor({
   };
 
   const fillBaseFloor = () => {
+    pushUndoSnapshot();
     soundFX.correct();
     setDraft((prev) => ({
       ...prev,
@@ -2121,6 +2974,7 @@ export function EnvironmentEditor({
   };
 
   const updateEntityScale = (sel: SelectionRef, nextScale: number) => {
+    pushUndoSnapshot();
     const safeScale = Math.max(1, Math.min(6, Math.round(nextScale)));
     setDraft((prev) => {
       const snapFloor = (x: number, oldY: number, oldH: number, newH: number) => {
@@ -2245,6 +3099,61 @@ export function EnvironmentEditor({
           }),
         };
       }
+      if (sel.kind === 'checkpoint') {
+        return {
+          ...prev,
+          checkpoints: (prev.checkpoints || []).map((cp) => {
+            if (cp.id !== sel.id) return cp;
+            const oldDims = getItemDims(cp.spriteId, getEffectiveScale(cp));
+            const newDims = getItemDims(cp.spriteId, safeScale);
+            return { ...cp, pixelScale: safeScale, y: snapFloor(cp.x, cp.y, oldDims.h, newDims.h) };
+          }),
+        };
+      }
+      if (sel.kind === 'warp') {
+        return {
+          ...prev,
+          warps: (prev.warps || []).map((wp) => {
+            if (wp.id !== sel.id) return wp;
+            const oldDims = getItemDims(wp.spriteId, getEffectiveScale(wp));
+            const newDims = getItemDims(wp.spriteId, safeScale);
+            return { ...wp, pixelScale: safeScale, y: snapFloor(wp.x, wp.y, oldDims.h, newDims.h) };
+          }),
+        };
+      }
+      if (sel.kind === 'switch') {
+        return {
+          ...prev,
+          switches: (prev.switches || []).map((sw) => {
+            if (sw.id !== sel.id) return sw;
+            const oldDims = getItemDims(sw.spriteId, getEffectiveScale(sw));
+            const newDims = getItemDims(sw.spriteId, safeScale);
+            return { ...sw, pixelScale: safeScale, y: snapFloor(sw.x, sw.y, oldDims.h, newDims.h) };
+          }),
+        };
+      }
+      if (sel.kind === 'door') {
+        return {
+          ...prev,
+          doors: (prev.doors || []).map((dr) => {
+            if (dr.id !== sel.id) return dr;
+            const oldDims = getItemDims(dr.spriteId, getEffectiveScale(dr));
+            const newDims = getItemDims(dr.spriteId, safeScale);
+            return { ...dr, pixelScale: safeScale, y: snapFloor(dr.x, dr.y, oldDims.h, newDims.h) };
+          }),
+        };
+      }
+      if (sel.kind === 'customObject') {
+        return {
+          ...prev,
+          customObjects: (prev.customObjects || []).map((co) => {
+            if (co.id !== sel.id) return co;
+            const oldSz = 16 * getEffectiveScale(co);
+            const newSz = 16 * safeScale;
+            return { ...co, pixelScale: safeScale, y: snapFloor(co.x, co.y, oldSz, newSz) };
+          }),
+        };
+      }
       return prev;
     });
   };
@@ -2275,6 +3184,24 @@ export function EnvironmentEditor({
     selection?.kind === 'boss' ? (draft.bosses || []).find((b) => b.id === selection.id) : null;
   const selectedWater =
     selection?.kind === 'water' ? (draft.waterZones || [])[selection.index] : null;
+  const selectedCheckpoint =
+    selection?.kind === 'checkpoint'
+      ? (draft.checkpoints || []).find((c) => c.id === selection.id)
+      : null;
+  const selectedWarp =
+    selection?.kind === 'warp' ? (draft.warps || []).find((w) => w.id === selection.id) : null;
+  const selectedSwitch =
+    selection?.kind === 'switch' ? (draft.switches || []).find((s) => s.id === selection.id) : null;
+  const selectedDoor =
+    selection?.kind === 'door' ? (draft.doors || []).find((d) => d.id === selection.id) : null;
+  const selectedTriggerZone =
+    selection?.kind === 'triggerZone'
+      ? (draft.triggerZones || []).find((t) => t.id === selection.id)
+      : null;
+  const selectedCustomObject =
+    selection?.kind === 'customObject'
+      ? (draft.customObjects || []).find((c) => c.id === selection.id)
+      : null;
 
   const activeSideQuest = getResolvedSideQuest(selectedSideId, rpgState) || SIDE_QUESTS[0];
 
@@ -2468,16 +3395,20 @@ export function EnvironmentEditor({
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto space-y-3 pb-8">
+    <div
+      className={`w-full mx-auto space-y-3 pb-8 ${
+        isPortrait ? 'max-w-[440px]' : 'max-w-6xl'
+      }`}
+    >
       {/* Studio Top Bar */}
-      <div className="pixel-panel rounded-2xl px-4 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2">
+      <div className="pixel-panel rounded-2xl px-3.5 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={onBack}
-            className="pixel-btn bg-[#F3EDF7] hover:bg-[#E7DDF0] px-3 py-1.5 rounded-xl font-pixel text-xs flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="pixel-btn min-h-[42px] bg-[#F3EDF7] hover:bg-[#E7DDF0] px-3 py-1.5 rounded-xl font-pixel text-xs flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
-            KEMBALI
+            <span>BERANDA</span>
           </button>
 
           <button
@@ -2485,10 +3416,11 @@ export function EnvironmentEditor({
               soundFX.interact();
               setShowCreateWorldModal(true);
             }}
-            className="pixel-btn bg-[#FF9EB5] hover:bg-[#F472B6] text-[#3B2F4A] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="pixel-btn min-h-[42px] bg-[#FF9EB5] hover:bg-[#F472B6] text-[#3B2F4A] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            title="Buat Dunia Baru dari Template"
           >
-            <Plus className="w-4 h-4" />
-            BUAT DUNIA BARU
+            <Wand2 className="w-4 h-4" />
+            <span>BARU</span>
           </button>
 
           <div className="flex items-center gap-1 bg-[#F4EFF9] p-1 rounded-xl border-2 border-[#3B2F4A]/15 overflow-x-auto max-w-full">
@@ -2510,13 +3442,51 @@ export function EnvironmentEditor({
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => setSnapGrid((s) => !s)}
+            onClick={handleUndo}
+            disabled={historyCounts.past === 0}
+            title="Undo (Ctrl+Z)"
             className={`pixel-btn px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              historyCounts.past > 0
+                ? 'bg-white hover:bg-[#F3EDF7]'
+                : 'bg-[#F3EDF7]/50 opacity-45 cursor-not-allowed'
+            }`}
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            UNDO
+          </button>
+          <button
+            onClick={handleRedo}
+            disabled={historyCounts.future === 0}
+            title="Redo (Ctrl+Y)"
+            className={`pixel-btn px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              historyCounts.future > 0
+                ? 'bg-white hover:bg-[#F3EDF7]'
+                : 'bg-[#F3EDF7]/50 opacity-45 cursor-not-allowed'
+            }`}
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+            REDO
+          </button>
+
+          <button
+            onClick={() => {
+              soundFX.interact();
+              const curIdx = SNAP_STEPS.indexOf(snapStep);
+              const nextStep = SNAP_STEPS[(curIdx + 1) % SNAP_STEPS.length];
+              setSnapStep(nextStep);
+              setStatusToast(
+                nextStep === 0
+                  ? 'Mode Bebas: penempatan piksel tanpa grid'
+                  : `Snap-to-Grid ${nextStep}px aktif!`
+              );
+            }}
+            title="Ubah ketelitian Snap-to-Grid (Bebas / 12px / 24px / 48px)"
+            className={`pixel-btn px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 tabular-nums ${
               snapGrid ? 'bg-[#DDF2FD]' : 'bg-white'
             }`}
           >
             <Grid className="w-3.5 h-3.5" />
-            {snapGrid ? 'GRID ON' : 'BEBAS'}
+            {snapGrid ? `SNAP ${snapStep}px` : 'BEBAS'}
           </button>
 
           <button
@@ -2539,6 +3509,7 @@ export function EnvironmentEditor({
           {!activeWorldId && (
             <button
               onClick={() => {
+                pushUndoSnapshot();
                 soundFX.interact();
                 onResetStageLevel(stageId);
                 setDraft(cloneLevelConfig(LEVELS[stageId]));
@@ -2587,6 +3558,49 @@ export function EnvironmentEditor({
 
           <button
             onClick={() => {
+              soundFX.interact();
+              const issues = validateLevelConfig(draft);
+              setValidationIssues(issues);
+              setShowValidatorDrawer(true);
+              setStatusToast(
+                issues.length === 0
+                  ? 'Validasi lolos! Level siap dimainkan.'
+                  : `Ditemukan ${issues.length} catatan kelayakan level.`
+              );
+            }}
+            className="pixel-btn bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#166534] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            title="Periksa kelayakan level"
+          >
+            <BadgeCheck className="w-3.5 h-3.5" />
+            <span>CEK</span>
+          </button>
+
+          <button
+            onClick={() => {
+              soundFX.interact();
+              setPlaytestNonce((n) => n + 1);
+              setQuickPlayMode('spawn');
+            }}
+            className="pixel-btn bg-[#C4B5FD] hover:bg-[#A78BFA] text-[#3B2F4A] px-3 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            title="Uji coba langsung"
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>TES</span>
+          </button>
+
+          {onCycleOrientation && (
+            <button
+              onClick={onCycleOrientation}
+              className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+              title={`Mode Layar: ${getOrientationShortLabel(orientationMode)}`}
+            >
+              <MonitorSmartphone className="w-3.5 h-3.5 text-[#0369A1]" />
+              <span>{getOrientationShortLabel(orientationMode)}</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => {
               soundFX.stageClear();
               if (activeWorldId && onPlayCustomWorld) {
                 const entry = buildCurrentWorldEntry();
@@ -2599,7 +3613,7 @@ export function EnvironmentEditor({
             className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] px-4 py-1.5 rounded-xl font-pixel text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4 fill-current" />
-            MAIN SEKARANG
+            <span>MAIN</span>
           </button>
         </div>
       </div>
@@ -3085,6 +4099,44 @@ export function EnvironmentEditor({
           <Video className="w-3.5 h-3.5" />
           {cameraFollowChar ? 'IKUT KIRA' : 'CAM DIAM'}
         </button>
+        <div className="flex items-center gap-1 bg-[#F4EFF9] p-1 rounded-xl border border-[#3B2F4A]/20 shrink-0">
+          <button
+            onClick={() => {
+              const idx = ZOOM_LEVELS.indexOf(zoom as (typeof ZOOM_LEVELS)[number]);
+              setZoom(ZOOM_LEVELS[Math.max(0, (idx === -1 ? 2 : idx) - 1)]);
+            }}
+            disabled={zoom <= ZOOM_LEVELS[0]}
+            className="p-1 rounded-lg bg-white hover:bg-[#EDE9FE] disabled:opacity-40"
+            aria-label="Perkecil zoom"
+            title="Perkecil kanvas"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          {ZOOM_LEVELS.map((z) => (
+            <button
+              key={z}
+              onClick={() => setZoom(z)}
+              className={`px-1.5 py-0.5 rounded-md font-pixel text-[9px] tabular-nums ${
+                zoom === z ? 'bg-[#3B2F4A] text-white' : 'text-[#5C4B6E] hover:bg-white'
+              }`}
+            >
+              {z}x
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              const idx = ZOOM_LEVELS.indexOf(zoom as (typeof ZOOM_LEVELS)[number]);
+              setZoom(ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, (idx === -1 ? 2 : idx) + 1)]);
+            }}
+            disabled={zoom >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
+            className="p-1 rounded-lg bg-white hover:bg-[#EDE9FE] disabled:opacity-40"
+            aria-label="Perbesar zoom"
+            title="Perbesar kanvas"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         <button
           onClick={() => {
             soundFX.interact();
@@ -3115,10 +4167,131 @@ export function EnvironmentEditor({
         </button>
       </div>
 
+      {/* Interactive Minimap Navigator */}
+      <div className="pixel-panel rounded-2xl px-3.5 py-2 bg-[#FFFDF9] space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#49639E]">
+          <span className="font-pixel text-[10px] flex items-center gap-1.5">
+            <MapIcon className="w-3.5 h-3.5 text-[#0284C7]" /> MINIMAP NAVIGASI CEPAT (Klik / Seret untuk lompat kamera)
+          </span>
+          <span className="text-[10px] text-[#64748B] tabular-nums">
+            Biru: Spawn · Emas: Finish · Oranye: Sakelar · Ungu: Pintu
+          </span>
+        </div>
+        <canvas
+          ref={minimapCanvasRef}
+          width={800}
+          height={52}
+          onPointerDown={(e) => {
+            minimapDraggingRef.current = true;
+            const mini = minimapCanvasRef.current;
+            if (!mini) return;
+            const rect = mini.getBoundingClientRect();
+            const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            const spanW = Math.max(draft.worldWidth, cameraX + VIEWPORT_W / zoom, draft.goalX + 120, 1200);
+            const minY = Math.min(0, cameraY, ...(draft.blocks || []).map((b) => b.y), draft.spawnY ?? 0);
+            const spanH = Math.max(VIEWPORT_H, VIEWPORT_H - minY);
+            const targetWx = nx * spanW - VIEWPORT_W / zoom / 2;
+            const targetWy = minY + ny * spanH - VIEWPORT_H / zoom / 2;
+            panCameraTo(targetWx, targetWy);
+          }}
+          onPointerMove={(e) => {
+            if (!minimapDraggingRef.current) return;
+            const mini = minimapCanvasRef.current;
+            if (!mini) return;
+            const rect = mini.getBoundingClientRect();
+            const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            const spanW = Math.max(draft.worldWidth, cameraX + VIEWPORT_W / zoom, draft.goalX + 120, 1200);
+            const minY = Math.min(0, cameraY, ...(draft.blocks || []).map((b) => b.y), draft.spawnY ?? 0);
+            const spanH = Math.max(VIEWPORT_H, VIEWPORT_H - minY);
+            const targetWx = nx * spanW - VIEWPORT_W / zoom / 2;
+            const targetWy = minY + ny * spanH - VIEWPORT_H / zoom / 2;
+            panCameraTo(targetWx, targetWy);
+          }}
+          onPointerUp={() => {
+            minimapDraggingRef.current = false;
+          }}
+          onPointerLeave={() => {
+            minimapDraggingRef.current = false;
+          }}
+          className="w-full h-[52px] rounded-xl border-2 border-[#3B2F4A] cursor-pointer block touch-none"
+        />
+      </div>
+
+      {/* Level Validator Drawer */}
+      {showValidatorDrawer && (
+        <div className="pixel-panel rounded-2xl p-3.5 bg-[#FFFDF9] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {validationIssues.length === 0 ? (
+                <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-[#EA580C]" />
+              )}
+              <span className="font-pixel text-[11px] text-[#3B2F4A]">
+                HASIL VALIDASI LEVEL ({validationIssues.length} TEMUAN)
+              </span>
+            </div>
+            <button
+              onClick={() => setShowValidatorDrawer(false)}
+              className="pixel-btn bg-[#F3EDF7] px-2.5 py-1 rounded-lg font-pixel text-[9px]"
+            >
+              TUTUP
+            </button>
+          </div>
+
+          {validationIssues.length === 0 ? (
+            <div className="bg-[#DCFCE7] border-2 border-[#16A34A]/40 rounded-xl px-3.5 py-2.5 text-xs font-bold text-[#166534]">
+              Semua pemeriksaan lulus! Titik Spawn aman, syarat menang tersedia, dan pasangan Sakelar/Pintu/Warp valid.
+            </div>
+          ) : (
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              {validationIssues.map((issue) => (
+                <div
+                  key={issue.id}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-xs ${
+                    issue.severity === 'error'
+                      ? 'bg-[#FEE2E2] border-[#EF4444]/60 text-[#991B1B]'
+                      : 'bg-[#FEF3C7] border-[#F59E0B]/60 text-[#92400E]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span className="font-pixel text-[9px] shrink-0">
+                      {issue.severity === 'error' ? 'WAJIB' : 'SARAN'}
+                    </span>
+                    <span className="font-bold">{issue.message}</span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      soundFX.interact();
+                      panCameraTo(issue.focusX - VIEWPORT_W / 2, issue.focusY - VIEWPORT_H / 2);
+                    }}
+                    className="pixel-btn bg-white text-[#3B2F4A] px-2.5 py-1 rounded-lg font-pixel text-[9px] whitespace-nowrap shrink-0"
+                  >
+                    FOKUS
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bottom Studio Dock */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div
+        className={
+          isPortrait
+            ? 'grid grid-cols-1 gap-3 items-start'
+            : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-start'
+        }
+      >
         {/* Left: Studio Tabs */}
-        <div className="lg:col-span-8 pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3">
+        <div
+          className={`${
+            isPortrait ? '' : 'lg:col-span-8'
+          } pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3`}
+        >
           <div className="flex flex-wrap gap-1.5 border-b-2 border-[#EFE7F6] pb-2.5">
             <button
               onClick={() => setStudioTab('palette')}
@@ -3135,6 +4308,14 @@ export function EnvironmentEditor({
               }`}
             >
               <Layers className="w-3.5 h-3.5" /> LAYER & GRUP ({orderedList.length})
+            </button>
+            <button
+              onClick={() => setStudioTab('rules')}
+              className={`px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap ${
+                studioTab === 'rules' ? 'bg-[#EA580C] text-white' : 'bg-[#F4EFF9] text-[#5C4B6E]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" /> ATURAN GAME
             </button>
             <button
               onClick={() => setStudioTab('theme')}
@@ -3160,6 +4341,14 @@ export function EnvironmentEditor({
             >
               <Target className="w-3.5 h-3.5" /> EDIT MISI & KARTU
             </button>
+            <button
+              onClick={() => setStudioTab('projects')}
+              className={`px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap ${
+                studioTab === 'projects' ? 'bg-[#DB2777] text-white' : 'bg-[#F4EFF9] text-[#5C4B6E]'
+              }`}
+            >
+              <BookMarked className="w-3.5 h-3.5" /> PROYEK GAME ({gameProjects.length})
+            </button>
           </div>
 
           {studioTab === 'palette' && (
@@ -3182,12 +4371,14 @@ export function EnvironmentEditor({
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-h-64 overflow-y-auto pr-1">
                 {EDITOR_PALETTE.filter((item) => item.category === paletteCat).map((item) => {
-                  const isActive = mode === 'place' && activeBrush.id === item.id;
+                  const isActive =
+                    mode === 'place' && !placingCustomSpriteId && activeBrush.id === item.id;
                   return (
                     <button
                       key={item.id}
                       onClick={() => {
                         soundFX.interact();
+                        setPlacingCustomSpriteId(null);
                         setActiveBrush(item);
                         setMode('place');
                       }}
@@ -3208,6 +4399,62 @@ export function EnvironmentEditor({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Sprite Pixel Art Kustom 16x16 */}
+              <div className="border-t-2 border-[#EFE7F6] pt-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-pixel text-[10px] text-[#7E22CE] flex items-center gap-1.5">
+                    <Grid3X3 className="w-3.5 h-3.5" /> PIXEL ART KUSTOM ({customSprites.length})
+                  </span>
+                  <button
+                    onClick={() => {
+                      soundFX.interact();
+                      setShowPixelArtModal(true);
+                    }}
+                    className="pixel-btn bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#3B2F4A] px-3 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Grid3X3 className="w-3.5 h-3.5 text-[#7C3AED]" />
+                    PIXEL ART
+                  </button>
+                </div>
+
+                {customSprites.length === 0 ? (
+                  <p className="text-[11px] text-[#64748B]">
+                    Belum ada sprite pixel art kustom. Buka Editor Pixel Art untuk menggambar blok, dekorasi, koin, atau musuh 16×16!
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {customSprites.map((sp) => {
+                      const active = mode === 'place' && placingCustomSpriteId === sp.id;
+                      return (
+                        <button
+                          key={sp.id}
+                          onClick={() => {
+                            soundFX.interact();
+                            setPlacingCustomSpriteId(sp.id);
+                            setMode('place');
+                          }}
+                          className={`pixel-btn px-2.5 py-2 rounded-xl flex items-center gap-2 text-left ${
+                            active ? 'bg-[#FEF3C7] ring-2 ring-[#F59E0B]' : 'bg-white hover:bg-[#FAF5FF]'
+                          }`}
+                        >
+                          <div className="w-8 h-8 rounded border border-[#3B2F4A]/25 bg-[#F8FAFC] flex items-center justify-center shrink-0">
+                            <CustomSpriteThumb sprite={sp} scale={2} />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-bold text-[#3B2F4A] truncate max-w-[110px]">
+                              {sp.name}
+                            </p>
+                            <p className="text-[9px] text-[#64748B]">
+                              {CUSTOM_SPRITE_ROLE_LABELS[sp.role]}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -3541,6 +4788,29 @@ export function EnvironmentEditor({
                     onChange={(e) => setDraft((prev) => ({ ...prev, skyColor: e.target.value }))}
                     className="w-full h-9 rounded-xl border-2 border-[#3B2F4A] bg-white cursor-pointer"
                   />
+                </div>
+
+                <div>
+                  <label className="font-pixel text-[10px] text-[#49639E] block mb-1">
+                    MUSIK LATAR STAGE (BGM)
+                  </label>
+                  <select
+                    value={draft.bgmId || 'ceria_sakura'}
+                    onChange={(e) => {
+                      const nextBgm = e.target.value as BgmPresetId;
+                      setDraft((prev) => ({ ...prev, bgmId: nextBgm }));
+                      if (bgmPreviewing) {
+                        soundFX.startBgm(nextBgm);
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#3B2F4A] bg-white text-xs font-bold"
+                  >
+                    {BGM_PRESETS.map((bg) => (
+                      <option key={bg.id} value={bg.id}>
+                        {bg.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="sm:col-span-2 space-y-1.5 bg-[#F0FDF4] border-2 border-[#16A34A]/25 rounded-xl p-2.5">
@@ -4090,10 +5360,715 @@ export function EnvironmentEditor({
               </div>
             </div>
           )}
+
+          {studioTab === 'rules' && (() => {
+            const rules: LevelRulesConfig = draft.rules || {};
+            const updateRules = (patch: Partial<LevelRulesConfig>) => {
+              pushUndoSnapshot();
+              setDraft((p) => ({
+                ...p,
+                rules: { ...(p.rules || {}), ...patch },
+              }));
+            };
+            const winCond: WinConditionType = rules.winCondition || 'reach_flag';
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FFF7ED] border-2 border-[#EA580C]/40 rounded-xl p-3">
+                  <div>
+                    <p className="font-pixel text-[10px] text-[#EA580C]">ATURAN GAME & FISIKA LEVEL</p>
+                    <p className="text-[#5C4B6E] mt-0.5">
+                      Atur syarat menang, jumlah nyawa awal, gravitasi, kekuatan lompat, dan kecepatan lari.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      pushUndoSnapshot();
+                      soundFX.interact();
+                      setDraft((p) => ({ ...p, rules: undefined }));
+                      setStatusToast('Aturan game dikembalikan ke standar!');
+                    }}
+                    className="pixel-btn bg-white px-3 py-1.5 rounded-xl font-pixel text-[10px]"
+                  >
+                    RESET ATURAN
+                  </button>
+                </div>
+
+                <div>
+                  <p className="font-pixel text-[10px] text-[#3B2F4A] mb-2">KONDISI MENANG LEVEL</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'reach_flag',
+                          title: 'Capai Bendera Finish',
+                          desc: 'Pemain menang saat menyentuh bendera tujuan.',
+                        },
+                        {
+                          id: 'collect_all_stars',
+                          title: 'Kumpulkan Semua Bintang',
+                          desc: 'Menang otomatis setelah semua item bintang terambil.',
+                        },
+                        {
+                          id: 'defeat_all_bosses',
+                          title: 'Kalahkan Semua Boss',
+                          desc: 'Stage selesai setelah seluruh boss dikalahkan.',
+                        },
+                        {
+                          id: 'survival',
+                          title: 'Bertahan Hidup Bebas',
+                          desc: 'Stage berjalan terus tanpa finish otomatis.',
+                        },
+                      ] as Array<{ id: WinConditionType; title: string; desc: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        onClick={() => {
+                          soundFX.interact();
+                          updateRules({ winCondition: opt.id });
+                        }}
+                        className={`p-2.5 rounded-xl border-2 text-left transition-colors ${
+                          winCond === opt.id
+                            ? 'bg-[#FFEDD5] border-[#EA580C] text-[#3B2F4A]'
+                            : 'bg-white border-[#CBD5E1] text-[#475569]'
+                        }`}
+                      >
+                        <p className="font-display font-bold text-sm">{opt.title}</p>
+                        <p className="text-[11px] opacity-85">{opt.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="font-bold block bg-[#FFF5F7] p-3 rounded-xl border border-[#FF6B8B]/30">
+                    Nyawa Awal (Hati): {rules.startingHearts ?? 5} Hati
+                    <input
+                      type="range"
+                      min={1}
+                      max={8}
+                      step={1}
+                      value={rules.startingHearts ?? 5}
+                      onChange={(e) => updateRules({ startingHearts: Number(e.target.value) })}
+                      className="w-full mt-1.5 accent-[#E11D48]"
+                    />
+                  </label>
+
+                  <label className="font-bold block bg-[#EFF6FF] p-3 rounded-xl border border-[#3B82F6]/30">
+                    Gravitasi Dunia: {(rules.gravityScale ?? 1).toFixed(2)}x
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={1.6}
+                      step={0.05}
+                      value={rules.gravityScale ?? 1}
+                      onChange={(e) => updateRules({ gravityScale: Number(e.target.value) })}
+                      className="w-full mt-1.5 accent-[#2563EB]"
+                    />
+                  </label>
+
+                  <label className="font-bold block bg-[#ECFDF5] p-3 rounded-xl border border-[#10B981]/30">
+                    Tinggi Lompatan: {(rules.jumpMultiplier ?? 1).toFixed(2)}x
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.6}
+                      step={0.05}
+                      value={rules.jumpMultiplier ?? 1}
+                      onChange={(e) => updateRules({ jumpMultiplier: Number(e.target.value) })}
+                      className="w-full mt-1.5 accent-[#10B981]"
+                    />
+                  </label>
+
+                  <label className="font-bold block bg-[#FEFCE8] p-3 rounded-xl border border-[#EAB308]/30">
+                    Kecepatan Lari: {(rules.speedMultiplier ?? 1).toFixed(2)}x
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.6}
+                      step={0.05}
+                      value={rules.speedMultiplier ?? 1}
+                      onChange={(e) => updateRules({ speedMultiplier: Number(e.target.value) })}
+                      className="w-full mt-1.5 accent-[#CA8A04]"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <label className="flex items-center gap-2 font-bold bg-[#F4EFF9] px-3 py-2 rounded-xl border border-[#3B2F4A]/20 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rules.allowDoubleJump ?? true}
+                      onChange={(e) => updateRules({ allowDoubleJump: e.target.checked })}
+                    />
+                    Izinkan Lompat Ganda (Double Jump)
+                  </label>
+                  <label className="flex items-center gap-2 font-bold bg-[#F4EFF9] px-3 py-2 rounded-xl border border-[#3B2F4A]/20 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rules.allowGlide ?? true}
+                      onChange={(e) => updateRules({ allowGlide: e.target.checked })}
+                    />
+                    Izinkan Melayang (Glide)
+                  </label>
+                </div>
+
+                {/* Stage BGM Selector & Audio Preview */}
+                <div className="bg-[#EEF8FF] border-2 border-[#0284C7]/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-pixel text-[10px] text-[#0369A1] flex items-center gap-1.5 mb-1">
+                      <Music className="w-3.5 h-3.5" /> MUSIK LATAR CHIPTUNE (BGM STAGE)
+                    </p>
+                    <select
+                      value={draft.bgmId || 'ceria_sakura'}
+                      onChange={(e) => {
+                        const nextBgm = e.target.value as BgmPresetId;
+                        pushUndoSnapshot();
+                        setDraft((p) => ({ ...p, bgmId: nextBgm }));
+                        if (bgmPreviewing) {
+                          soundFX.startBgm(nextBgm);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border-2 border-[#3B2F4A] bg-white text-xs font-bold"
+                    >
+                      {BGM_PRESETS.map((bg) => (
+                        <option key={bg.id} value={bg.id}>
+                          {bg.name} — {bg.desc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (bgmPreviewing) {
+                        soundFX.stopBgm();
+                        setBgmPreviewing(false);
+                      } else {
+                        const targetBgm: BgmPresetId = draft.bgmId || 'ceria_sakura';
+                        if (targetBgm === 'none') {
+                          setStatusToast('Pilih preset musik selain Hening untuk pratinjau.');
+                          return;
+                        }
+                        soundFX.startBgm(targetBgm);
+                        setBgmPreviewing(true);
+                      }
+                    }}
+                    className={`pixel-btn px-3.5 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap min-h-[40px] ${
+                      bgmPreviewing ? 'bg-[#FFE4EC] text-[#DC2626]' : 'bg-[#FDE047] text-[#3B2F4A]'
+                    }`}
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    {bgmPreviewing ? 'HENTIKAN BGM' : 'PRATINJAU BGM'}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {studioTab === 'projects' && (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FDF2F8] border-2 border-[#DB2777]/35 rounded-xl p-3">
+                <div>
+                  <p className="font-pixel text-[10px] text-[#DB2777]">PEMBUAT GAME MANDIRI (KAMPANYE MULTI-STAGE)</p>
+                  <p className="text-[#5C4B6E] mt-0.5">
+                    Rangkai beberapa Dunia Kreasiku menjadi 1 judul game lengkap dengan sampul & karakter kustom.
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    soundFX.interact();
+                    const fresh = createDefaultGameProject(
+                      `Game Kreasiku #${gameProjects.length + 1}`,
+                      getResolvedKiraName(rpgState),
+                      activeWorldId ? [activeWorldId] : customWorlds[0] ? [customWorlds[0].id] : []
+                    );
+                    setActiveProjectId(fresh.id);
+                    setProjectForm(fresh);
+                    setStatusToast('Draf proyek game baru disiapkan!');
+                  }}
+                  className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] px-3 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> PROYEK BARU
+                </button>
+              </div>
+
+              {gameProjects.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {gameProjects.map((gp) => (
+                    <button
+                      key={gp.id}
+                      onClick={() => {
+                        soundFX.interact();
+                        setActiveProjectId(gp.id);
+                        setProjectForm({
+                          ...gp,
+                          hero: { ...gp.hero },
+                          stages: gp.stages.map((s) => ({ ...s })),
+                        });
+                      }}
+                      className={`px-3 py-1.5 rounded-xl border-2 font-bold text-xs ${
+                        (activeProjectId ?? projectForm.id) === gp.id
+                          ? 'bg-[#DB2777] text-white border-[#3B2F4A]'
+                          : 'bg-white border-[#CBD5E1] text-[#3B2F4A]'
+                      }`}
+                    >
+                      {gp.title} ({gp.stages.length} Stage)
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="font-bold block">
+                  Judul Game
+                  <input
+                    type="text"
+                    value={projectForm.title}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, title: e.target.value }))}
+                    className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  />
+                </label>
+                <label className="font-bold block">
+                  Nama Kreator
+                  <input
+                    type="text"
+                    value={projectForm.author}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, author: e.target.value }))}
+                    className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="font-bold block">
+                  Deskripsi / Slogan Sampul Game
+                  <input
+                    type="text"
+                    value={projectForm.tagline}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, tagline: e.target.value }))}
+                    className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  />
+                </label>
+                <label className="font-bold block">
+                  Kategori Genre (Etalase Arcade)
+                  <input
+                    type="text"
+                    value={projectForm.category || 'Petualangan'}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, category: e.target.value }))}
+                    placeholder="Petualangan, Puzzle, Speedrun..."
+                    className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  />
+                </label>
+              </div>
+
+              {/* Pure Arcade vs RPG Sakura Mode Toggle */}
+              <div className="bg-[#EEF8FF] border-2 border-[#0284C7]/35 rounded-xl p-3 space-y-2">
+                <p className="font-pixel text-[10px] text-[#0369A1]">MODE TAMPILAN SAAT DIMAINKAN</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'pure_arcade' as ProjectHudMode,
+                        title: 'Arcade Murni (Platformer Bersih)',
+                        desc: 'HUD bersih: Nyawa, Skor, Kunci, & Timer Speedrun tanpa menu RPG sekolah.',
+                      },
+                      {
+                        id: 'rpg_sakura' as ProjectHudMode,
+                        title: 'RPG Sekolah Sakura',
+                        desc: 'Sertakan EXP, Skill Map, Tas Item, dan sistem Quest Sakura.',
+                      },
+                    ]
+                  ).map((opt) => {
+                    const selected = (projectForm.hudMode || 'pure_arcade') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          soundFX.interact();
+                          setProjectForm((p) => ({ ...p, hudMode: opt.id }));
+                        }}
+                        className={`p-2.5 rounded-xl border-2 text-left transition-colors ${
+                          selected
+                            ? 'bg-[#DDF2FD] border-[#0284C7] text-[#3B2F4A]'
+                            : 'bg-white border-[#CBD5E1] text-[#475569]'
+                        }`}
+                      >
+                        <p className="font-display font-bold text-xs">{opt.title}</p>
+                        <p className="text-[11px] opacity-85 mt-0.5">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="font-pixel text-[10px] text-[#49639E] mb-1.5">TEMA SAMPUL GAME</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {COVER_THEMES.map((ct) => (
+                    <button
+                      key={ct.id}
+                      onClick={() =>
+                        setProjectForm((p) => ({ ...p, coverThemeId: ct.id as CoverThemeId }))
+                      }
+                      className={`p-2 rounded-xl border-2 text-left bg-gradient-to-br ${ct.gradientClass} ${
+                        projectForm.coverThemeId === ct.id
+                          ? 'border-[#3B2F4A] ring-2 ring-[#FDE047]'
+                          : 'border-[#CBD5E1]'
+                      }`}
+                    >
+                      <p className="font-display font-bold text-xs text-[#3B2F4A]">{ct.name}</p>
+                      <p className="text-[10px] text-[#5C4B6E]">{ct.badgeText}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Hero & Pet Identity */}
+              <div className="bg-[#F8FAFC] border-2 border-[#3B2F4A]/20 rounded-xl p-3 space-y-2.5">
+                <p className="font-pixel text-[10px] text-[#3B2F4A]">KARAKTER & PENDAMPING KUSTOM</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="font-bold block">
+                    Nama Pahlawan
+                    <input
+                      type="text"
+                      value={projectForm.hero.heroName}
+                      onChange={(e) =>
+                        setProjectForm((p) => ({
+                          ...p,
+                          hero: { ...p.hero, heroName: e.target.value },
+                        }))
+                      }
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-[#3B2F4A] bg-white"
+                    />
+                  </label>
+                  <label className="font-bold block">
+                    Nama Hewan Pendamping
+                    <input
+                      type="text"
+                      value={projectForm.hero.petName}
+                      onChange={(e) =>
+                        setProjectForm((p) => ({
+                          ...p,
+                          hero: { ...p.hero, petName: e.target.value },
+                        }))
+                      }
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-[#3B2F4A] bg-white"
+                    />
+                  </label>
+                  <label className="font-bold block">
+                    Kostum Pahlawan
+                    <select
+                      value={projectForm.hero.adat || 'seragam_sakura'}
+                      onChange={(e) =>
+                        setProjectForm((p) => ({
+                          ...p,
+                          hero: { ...p.hero, adat: e.target.value as GameProjectEntry['hero']['adat'] },
+                        }))
+                      }
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-[#3B2F4A] bg-white"
+                    >
+                      {ADAT_OUTFITS.map((ao) => (
+                        <option key={ao.id} value={ao.id}>
+                          {ao.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="font-bold block">
+                    Aksesoris Kepala
+                    <select
+                      value={projectForm.hero.head || 'sakura_clip'}
+                      onChange={(e) =>
+                        setProjectForm((p) => ({
+                          ...p,
+                          hero: { ...p.hero, head: e.target.value as GameProjectEntry['hero']['head'] },
+                        }))
+                      }
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-[#3B2F4A] bg-white"
+                    >
+                      {HEAD_ACCESSORIES.map((ha) => (
+                        <option key={ha.id} value={ha.id}>
+                          {ha.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <span className="font-bold block mb-1">Warna Aksesoris / Syal Pahlawan</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HERO_OUTFIT_TINTS.map((tint) => (
+                        <button
+                          key={`hero-tint-${tint.id}`}
+                          onClick={() =>
+                            setProjectForm((p) => ({
+                              ...p,
+                              hero: { ...p.hero, outfitTintHex: tint.hex },
+                            }))
+                          }
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${
+                            (projectForm.hero.outfitTintHex || '') === tint.hex
+                              ? 'border-[#3B2F4A] bg-[#FEF08A]'
+                              : 'border-[#CBD5E1] bg-white'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full border border-[#3B2F4A]/50"
+                            style={{ backgroundColor: tint.hex || '#F1F5F9' }}
+                          />
+                          {tint.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="font-bold block mb-1">Warna Aura Pendamping</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HERO_OUTFIT_TINTS.map((tint) => (
+                        <button
+                          key={`pet-tint-${tint.id}`}
+                          onClick={() =>
+                            setProjectForm((p) => ({
+                              ...p,
+                              hero: { ...p.hero, petTintHex: tint.hex },
+                            }))
+                          }
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${
+                            (projectForm.hero.petTintHex || '') === tint.hex
+                              ? 'border-[#3B2F4A] bg-[#FEF08A]'
+                              : 'border-[#CBD5E1] bg-white'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full border border-[#3B2F4A]/50"
+                            style={{ backgroundColor: tint.hex || '#F1F5F9' }}
+                          />
+                          {tint.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Ordered Campaign Stages */}
+              <div className="bg-[#F8FAFC] border-2 border-[#3B2F4A]/20 rounded-xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-pixel text-[10px] text-[#3B2F4A]">
+                    DAFTAR STAGE KAMPANYE ({projectForm.stages.length} LEVEL)
+                  </p>
+                  {customWorlds.length > 0 && (
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const wid = e.target.value;
+                        if (!wid) return;
+                        e.target.value = '';
+                        setProjectForm((p) => ({
+                          ...p,
+                          stages: [...p.stages, { worldId: wid }],
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded-lg border-2 border-[#3B2F4A] bg-[#DCFCE7] font-bold text-xs"
+                    >
+                      <option value="">+ Tambah Dunia ke Kampanye...</option>
+                      {customWorlds.map((cw) => (
+                        <option key={cw.id} value={cw.id}>
+                          ★ {cw.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {customWorlds.length === 0 ? (
+                  <p className="text-[#64748B]">
+                    Belum ada Dunia Kreasiku. Klik &quot;BUAT DUNIA BARU&quot; di bilah atas terlebih dahulu!
+                  </p>
+                ) : projectForm.stages.length === 0 ? (
+                  <p className="text-[#64748B]">
+                    Pilih Dunia Kreasiku di menu kanan atas untuk menyusun Stage 1, Stage 2, dan seterusnya.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {projectForm.stages.map((st, idx) => {
+                      const worldRef = customWorlds.find((w) => w.id === st.worldId);
+                      return (
+                        <div
+                          key={`${st.worldId}-${idx}`}
+                          className="flex flex-wrap items-center gap-2 bg-white border border-[#CBD5E1] rounded-xl px-2.5 py-1.5"
+                        >
+                          <span className="font-pixel text-[10px] text-[#DB2777] shrink-0">
+                            STAGE {idx + 1}
+                          </span>
+                          <span className="font-bold text-[#3B2F4A] shrink-0">
+                            {worldRef ? worldRef.name : '(Dunia Terhapus)'}
+                          </span>
+                          <input
+                            type="text"
+                            value={st.titleOverride || ''}
+                            placeholder="Judul Stage Opsional..."
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setProjectForm((p) => ({
+                                ...p,
+                                stages: p.stages.map((item, i) =>
+                                  i === idx ? { ...item, titleOverride: val } : item
+                                ),
+                              }));
+                            }}
+                            className="flex-1 min-w-[140px] px-2 py-0.5 rounded border border-[#CBD5E1] text-xs"
+                          />
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              disabled={idx === 0}
+                              onClick={() =>
+                                setProjectForm((p) => {
+                                  const next = [...p.stages];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  return { ...p, stages: next };
+                                })
+                              }
+                              className="p-1 rounded border border-[#CBD5E1] bg-[#F8FAFC] disabled:opacity-35"
+                              title="Naikkan urutan"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              disabled={idx === projectForm.stages.length - 1}
+                              onClick={() =>
+                                setProjectForm((p) => {
+                                  const next = [...p.stages];
+                                  [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                  return { ...p, stages: next };
+                                })
+                              }
+                              className="p-1 rounded border border-[#CBD5E1] bg-[#F8FAFC] disabled:opacity-35"
+                              title="Turunkan urutan"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setProjectForm((p) => ({
+                                  ...p,
+                                  stages: p.stages.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="p-1 rounded border border-[#FCA5A5] bg-[#FEE2E2] text-[#DC2626]"
+                              title="Hapus dari daftar"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {onDeleteGameProject && gameProjects.some((gp) => gp.id === projectForm.id) ? (
+                  <button
+                    onClick={() => {
+                      soundFX.bump();
+                      onDeleteGameProject(projectForm.id);
+                      const remaining = gameProjects.filter((gp) => gp.id !== projectForm.id);
+                      if (remaining[0]) {
+                        setActiveProjectId(remaining[0].id);
+                        setProjectForm(remaining[0]);
+                      } else {
+                        const fresh = createDefaultGameProject(
+                          'Petualangan Baruku',
+                          getResolvedKiraName(rpgState)
+                        );
+                        setActiveProjectId(fresh.id);
+                        setProjectForm(fresh);
+                      }
+                      setStatusToast('Proyek game dihapus.');
+                    }}
+                    className="pixel-btn bg-[#FEE2E2] text-[#DC2626] px-3 py-2 rounded-xl font-pixel text-[10px]"
+                  >
+                    HAPUS PROYEK
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => {
+                      soundFX.correct();
+                      const saved: GameProjectEntry = {
+                        ...projectForm,
+                        title: projectForm.title.trim() || 'Game Kreasiku',
+                        author: projectForm.author.trim() || 'Kreator',
+                        updatedAt: Date.now(),
+                      };
+                      setActiveProjectId(saved.id);
+                      setProjectForm(saved);
+                      onSaveGameProject?.(saved);
+                      setStatusToast(`Proyek "${saved.title}" disimpan!`);
+                    }}
+                    className="pixel-btn bg-[#86EFAC] hover:bg-[#4ADE80] px-4 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5"
+                  >
+                    <Save className="w-3.5 h-3.5" /> SIMPAN PROYEK
+                  </button>
+                  {onExportProjectCartridge && (
+                    <button
+                      onClick={() => {
+                        soundFX.interact();
+                        const saved: GameProjectEntry = {
+                          ...projectForm,
+                          title: projectForm.title.trim() || 'Game Kreasiku',
+                          author: projectForm.author.trim() || 'Kreator',
+                          updatedAt: Date.now(),
+                        };
+                        setActiveProjectId(saved.id);
+                        setProjectForm(saved);
+                        onSaveGameProject?.(saved);
+                        onExportProjectCartridge(saved);
+                      }}
+                      className="pixel-btn bg-[#BAE6FD] hover:bg-[#7DD3FC] px-3.5 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <PackageCheck className="w-3.5 h-3.5" /> EKSPOR KARTRID
+                    </button>
+                  )}
+                  {onOpenGameProjectCover && (
+                    <button
+                      disabled={projectForm.stages.length === 0}
+                      onClick={() => {
+                        soundFX.stageClear();
+                        const saved: GameProjectEntry = {
+                          ...projectForm,
+                          title: projectForm.title.trim() || 'Game Kreasiku',
+                          author: projectForm.author.trim() || 'Kreator',
+                          updatedAt: Date.now(),
+                        };
+                        setActiveProjectId(saved.id);
+                        setProjectForm(saved);
+                        onSaveGameProject?.(saved);
+                        onOpenGameProjectCover(saved);
+                      }}
+                      className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] disabled:opacity-45 px-4 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1.5"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" /> BUKA SAMPUL & MAINKAN
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: Selected Object / Multi-Select & Group Inspector */}
-        <div className="lg:col-span-4 pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3">
+        <div
+          className={`${
+            isPortrait ? '' : 'lg:col-span-4'
+          } pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3`}
+        >
           <div className="flex items-center justify-between border-b-2 border-[#EFE7F6] pb-2">
             <h3 className="font-pixel text-xs text-[#FF6B8B]">
               {selectedItems.length > 1
@@ -4519,9 +6494,117 @@ export function EnvironmentEditor({
           {selectedBlock && (
             <div className="space-y-2.5 text-xs">
               <p className="font-display font-bold text-sm">
-                {selectedBlock.spriteId === 'tile_blok_tanya' ? 'Blok Tanya (?)' : 'Blok Bata Pastel'}
+                {SPRITE_MAP[selectedBlock.spriteId]?.name || 'Blok Platform'}
               </p>
               {renderScaleControl(selection!, getEffectiveScale(selectedBlock))}
+              <label className="flex items-center gap-2 font-bold cursor-pointer bg-[#FFF7ED] p-2 rounded-xl border border-[#EA580C]/25">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedBlock.breakable)}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      blocks: p.blocks.map((b) =>
+                        b.id === selectedBlock.id ? { ...b, breakable: e.target.checked } : b
+                      ),
+                    }));
+                  }}
+                />
+                <span>Bisa Dipecah Dari Bawah (Breakable)</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-bold cursor-pointer bg-[#ECFDF5] p-2 rounded-xl border border-[#10B981]/25">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedBlock.oneWay)}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      blocks: p.blocks.map((b) =>
+                        b.id === selectedBlock.id ? { ...b, oneWay: e.target.checked } : b
+                      ),
+                    }));
+                  }}
+                />
+                <span>Platform Tembus Dari Bawah (One-Way)</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-bold cursor-pointer bg-[#FEF3C7] p-2 rounded-xl border border-[#D97706]/25">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedBlock.crumble)}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      blocks: p.blocks.map((b) =>
+                        b.id === selectedBlock.id ? { ...b, crumble: e.target.checked } : b
+                      ),
+                    }));
+                  }}
+                />
+                <span>Blok Rapuh (Runtuh Setelah Diinjak)</span>
+              </label>
+
+              {(selectedBlock.spriteId === 'tile_blok_koin_multi' ||
+                (selectedBlock.maxHits ?? 0) > 0) && (
+                <label className="font-bold block">
+                  Jumlah Sundulan Koin: {selectedBlock.maxHits ?? 3}x
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={selectedBlock.maxHits ?? 3}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        blocks: p.blocks.map((b) =>
+                          b.id === selectedBlock.id
+                            ? { ...b, maxHits: Number(e.target.value) }
+                            : b
+                        ),
+                      }))
+                    }
+                    className="w-full mt-1 accent-[#F59E0B]"
+                  />
+                </label>
+              )}
+
+              {(selectedBlock.spriteId === 'platform_pegas' ||
+                selectedBlock.spriteId === 'platform_pegas_super' ||
+                (selectedBlock.bouncePower ?? 0) > 0) && (
+                <label className="font-bold block">
+                  Daya Pantul Pegas:{' '}
+                  {selectedBlock.bouncePower ??
+                    (selectedBlock.spriteId === 'platform_pegas_super' ? 780 : 590)}
+                  px/s
+                  <input
+                    type="range"
+                    min={450}
+                    max={1100}
+                    step={30}
+                    value={
+                      selectedBlock.bouncePower ??
+                      (selectedBlock.spriteId === 'platform_pegas_super' ? 780 : 590)
+                    }
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        blocks: p.blocks.map((b) =>
+                          b.id === selectedBlock.id
+                            ? { ...b, bouncePower: Number(e.target.value) }
+                            : b
+                        ),
+                      }))
+                    }
+                    className="w-full mt-1 accent-[#EC4899]"
+                  />
+                </label>
+              )}
+
               {selectedBlock.spriteId === 'tile_blok_tanya' && (
                 <>
                   <label className="font-bold block">
@@ -4600,6 +6683,30 @@ export function EnvironmentEditor({
                   }
                   className="w-full mt-1 accent-[#FDE047]"
                 />
+              </label>
+              <label className="font-bold block">
+                Fungsi Kunci Pintu
+                <select
+                  value={selectedCollectible.keyColor || ''}
+                  onChange={(e) => {
+                    const val = e.target.value as '' | 'gold' | 'ruby' | 'emerald';
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      collectibles: p.collectibles.map((c) =>
+                        c.id === selectedCollectible.id
+                          ? { ...c, isKey: Boolean(val), keyColor: val || undefined }
+                          : c
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="">Bukan Kunci (Item Biasa)</option>
+                  <option value="gold">Kunci Emas (Gold)</option>
+                  <option value="ruby">Kunci Rubi (Merah)</option>
+                  <option value="emerald">Kunci Zamrud (Hijau)</option>
+                </select>
               </label>
             </div>
           )}
@@ -4683,8 +6790,89 @@ export function EnvironmentEditor({
                 {SPRITE_MAP[selectedHazard.spriteId]?.name || 'Rintangan / Ranjau'}
               </p>
               {renderScaleControl(selection!, getEffectiveScale(selectedHazard))}
+              <label className="font-bold block">
+                Pola Gerak Rintangan
+                <select
+                  value={selectedHazard.motionPattern || 'static'}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    const pat = e.target.value as HazardMotionPattern;
+                    setDraft((p) => ({
+                      ...p,
+                      hazards: (p.hazards || []).map((hz) =>
+                        hz.id === selectedHazard.id
+                          ? {
+                              ...hz,
+                              motionPattern: pat,
+                              motionRange: hz.motionRange ?? 72,
+                              motionSpeed: hz.motionSpeed ?? 2,
+                            }
+                          : hz
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="static">Diam di Tempat</option>
+                  <option value="vertical_bounce">Naik Turun Vertikal</option>
+                  <option value="horizontal_patrol">Maju Mundur Horizontal</option>
+                  <option value="circular_orbit">Berputar Melingkar</option>
+                  <option value="blink_cycle">Muncul-Hilang Berkala</option>
+                </select>
+              </label>
+
+              {selectedHazard.motionPattern && selectedHazard.motionPattern !== 'static' && (
+                <>
+                  {selectedHazard.motionPattern !== 'blink_cycle' && (
+                    <label className="font-bold block">
+                      Jangkauan Gerak: {selectedHazard.motionRange ?? 72}px (atau tarik di kanvas)
+                      <input
+                        type="range"
+                        min={24}
+                        max={240}
+                        step={8}
+                        value={selectedHazard.motionRange ?? 72}
+                        onChange={(e) =>
+                          setDraft((p) => ({
+                            ...p,
+                            hazards: (p.hazards || []).map((hz) =>
+                              hz.id === selectedHazard.id
+                                ? { ...hz, motionRange: Number(e.target.value) }
+                                : hz
+                            ),
+                          }))
+                        }
+                        className="w-full mt-1 accent-[#F97316]"
+                      />
+                    </label>
+                  )}
+                  <label className="font-bold block">
+                    Kecepatan Pola: {(selectedHazard.motionSpeed ?? 2).toFixed(2)}x
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={4.5}
+                      step={0.25}
+                      value={selectedHazard.motionSpeed ?? 2}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          hazards: (p.hazards || []).map((hz) =>
+                            hz.id === selectedHazard.id
+                              ? { ...hz, motionSpeed: Number(e.target.value) }
+                              : hz
+                          ),
+                        }))
+                      }
+                      className="w-full mt-1 accent-[#F97316]"
+                    />
+                  </label>
+                </>
+              )}
+
               <button
                 onClick={() => {
+                  pushUndoSnapshot();
                   const dims = getItemDims(selectedHazard.spriteId, getEffectiveScale(selectedHazard));
                   setDraft((p) => ({
                     ...p,
@@ -4723,6 +6911,30 @@ export function EnvironmentEditor({
                         Saklar #{idx + 1} (x:{sw.x}px)
                       </option>
                     ))}
+                </select>
+              </label>
+              <label className="font-bold block">
+                Saluran Sakelar Logika (Matikan saat aktif)
+                <select
+                  value={selectedHazard.channelId || ''}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    const ch = (e.target.value || undefined) as LogicChannelId | undefined;
+                    setDraft((p) => ({
+                      ...p,
+                      hazards: (p.hazards || []).map((hz) =>
+                        hz.id === selectedHazard.id ? { ...hz, channelId: ch } : hz
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="">Tidak Terhubung Saluran</option>
+                  {(['A', 'B', 'C', 'D'] as LogicChannelId[]).map((ch) => (
+                    <option key={ch} value={ch}>
+                      Saluran {ch}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>
@@ -5009,6 +7221,30 @@ export function EnvironmentEditor({
                   }
                   className="w-full mt-1 accent-[#38BDF8]"
                 />
+              </label>
+              <label className="font-bold block">
+                Aktif Hanya Saat Saluran Sakelar Nyala
+                <select
+                  value={selectedMovingPlatform.channelId || ''}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    const ch = (e.target.value || undefined) as LogicChannelId | undefined;
+                    setDraft((p) => ({
+                      ...p,
+                      movingPlatforms: (p.movingPlatforms || []).map((mp) =>
+                        mp.id === selectedMovingPlatform.id ? { ...mp, channelId: ch } : mp
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="">Selalu Bergerak</option>
+                  {(['A', 'B', 'C', 'D'] as LogicChannelId[]).map((ch) => (
+                    <option key={ch} value={ch}>
+                      Saluran {ch}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
           )}
@@ -5328,6 +7564,587 @@ export function EnvironmentEditor({
               </label>
             </div>
           )}
+
+          {selectedCheckpoint && (
+            <div className="space-y-2.5 text-xs">
+              <p className="font-display font-bold text-sm">Bendera Checkpoint</p>
+              {renderScaleControl(selection!, getEffectiveScale(selectedCheckpoint))}
+              <label className="font-bold block">
+                Label Pos Checkpoint
+                <input
+                  type="text"
+                  value={selectedCheckpoint.label || ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      checkpoints: (p.checkpoints || []).map((cp) =>
+                        cp.id === selectedCheckpoint.id ? { ...cp, label: e.target.value } : cp
+                      ),
+                    }))
+                  }
+                  placeholder="Contoh: Pos Lembah 1"
+                  className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                />
+              </label>
+              <button
+                onClick={() => {
+                  pushUndoSnapshot();
+                  const dims = getItemDims(
+                    selectedCheckpoint.spriteId,
+                    getEffectiveScale(selectedCheckpoint)
+                  );
+                  setDraft((p) => ({
+                    ...p,
+                    checkpoints: (p.checkpoints || []).map((cp) =>
+                      cp.id === selectedCheckpoint.id
+                        ? { ...cp, y: findSafeSurfaceY(p, cp.x + dims.w / 2, dims.h) }
+                        : cp
+                    ),
+                  }));
+                }}
+                className="pixel-btn w-full bg-[#EEF8FF] py-1.5 rounded-lg font-pixel text-[10px]"
+              >
+                TARUH RAPAT DI LANTAI
+              </button>
+            </div>
+          )}
+
+          {selectedWarp && (
+            <div className="space-y-2.5 text-xs">
+              <p className="font-display font-bold text-sm">Pintu / Pipa Warp Teleport</p>
+              {renderScaleControl(selection!, getEffectiveScale(selectedWarp))}
+              <label className="font-bold block">
+                Bentuk Warp
+                <select
+                  value={selectedWarp.spriteId}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      warps: (p.warps || []).map((wp) =>
+                        wp.id === selectedWarp.id
+                          ? { ...wp, spriteId: e.target.value as WarpSpriteId }
+                          : wp
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="warp_pipe_hijau">Pipa Warp Hijau</option>
+                  <option value="warp_pintu_candi">Pintu Candi Teleport</option>
+                  <option value="warp_portal_siber">Portal Warp Siber</option>
+                </select>
+              </label>
+              <label className="font-bold block">
+                Kode Pasangan Warp (Samakan untuk saling terhubung)
+                <input
+                  type="text"
+                  value={selectedWarp.warpCode}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      warps: (p.warps || []).map((wp) =>
+                        wp.id === selectedWarp.id ? { ...wp, warpCode: e.target.value } : wp
+                      ),
+                    }))
+                  }
+                  placeholder="Misal: A, B, 1..."
+                  className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                />
+              </label>
+              <label className="font-bold block">
+                Tujuan Spesifik (Opsional)
+                <select
+                  value={selectedWarp.targetWarpId || ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      warps: (p.warps || []).map((wp) =>
+                        wp.id === selectedWarp.id
+                          ? { ...wp, targetWarpId: e.target.value || undefined }
+                          : wp
+                      ),
+                    }))
+                  }
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="">Otomatis Pasangan Kode ({selectedWarp.warpCode})</option>
+                  {(draft.warps || [])
+                    .filter((w) => w.id !== selectedWarp.id)
+                    .map((w, idx) => (
+                      <option key={w.id} value={w.id}>
+                        Warp #{idx + 1} · Kode &quot;{w.warpCode}&quot; (x:{Math.round(w.x)})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="font-bold block">
+                Label Pintu/Pipa
+                <input
+                  type="text"
+                  value={selectedWarp.label || ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      warps: (p.warps || []).map((wp) =>
+                        wp.id === selectedWarp.id ? { ...wp, label: e.target.value } : wp
+                      ),
+                    }))
+                  }
+                  placeholder="Contoh: Menuju Ruang Rahasia"
+                  className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                />
+              </label>
+              <button
+                onClick={() => {
+                  pushUndoSnapshot();
+                  const dims = getItemDims(selectedWarp.spriteId, getEffectiveScale(selectedWarp));
+                  setDraft((p) => ({
+                    ...p,
+                    warps: (p.warps || []).map((wp) =>
+                      wp.id === selectedWarp.id
+                        ? { ...wp, y: findSafeSurfaceY(p, wp.x + dims.w / 2, dims.h) }
+                        : wp
+                    ),
+                  }));
+                }}
+                className="pixel-btn w-full bg-[#EEF8FF] py-1.5 rounded-lg font-pixel text-[10px]"
+              >
+                TARUH RAPAT DI LANTAI
+              </button>
+            </div>
+          )}
+
+          {selectedSwitch && (
+            <div className="space-y-2.5 text-xs">
+              <p className="font-display font-bold text-sm">
+                {selectedSwitch.spriteId === 'logic_pelat_tekan' ? 'Pelat Tekan Lantai' : 'Tuas Sakelar'}
+              </p>
+              {renderScaleControl(selection!, getEffectiveScale(selectedSwitch))}
+              <label className="font-bold block">
+                Label Sakelar
+                <input
+                  type="text"
+                  value={selectedSwitch.label || ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      switches: (p.switches || []).map((sw) =>
+                        sw.id === selectedSwitch.id ? { ...sw, label: e.target.value } : sw
+                      ),
+                    }))
+                  }
+                  className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                />
+              </label>
+              <label className="font-bold block">
+                Saluran Sinyal (A–D)
+                <select
+                  value={selectedSwitch.channelId}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      switches: (p.switches || []).map((sw) =>
+                        sw.id === selectedSwitch.id
+                          ? { ...sw, channelId: e.target.value as LogicChannelId }
+                          : sw
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  {(['A', 'B', 'C', 'D'] as LogicChannelId[]).map((ch) => (
+                    <option key={ch} value={ch}>
+                      Saluran {ch}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="font-bold block">
+                Cara Kerja Sakelar
+                <select
+                  value={selectedSwitch.mode}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      switches: (p.switches || []).map((sw) =>
+                        sw.id === selectedSwitch.id
+                          ? { ...sw, mode: e.target.value as SwitchPlacement['mode'] }
+                          : sw
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="toggle">Toggle (Tekan E / Sentuh untuk Nyala/Mati)</option>
+                  <option value="hold">Tahan Injak (Aktif saat pemain di atasnya)</option>
+                  <option value="once">Sekali Aktif (Permanen menyala)</option>
+                </select>
+              </label>
+              <button
+                onClick={() => {
+                  pushUndoSnapshot();
+                  const dims = getItemDims(selectedSwitch.spriteId, getEffectiveScale(selectedSwitch));
+                  setDraft((p) => ({
+                    ...p,
+                    switches: (p.switches || []).map((sw) =>
+                      sw.id === selectedSwitch.id
+                        ? { ...sw, y: findSafeSurfaceY(p, sw.x + dims.w / 2, dims.h) }
+                        : sw
+                    ),
+                  }));
+                }}
+                className="pixel-btn w-full bg-[#EEF8FF] py-1.5 rounded-lg font-pixel text-[10px]"
+              >
+                TARUH RAPAT DI LANTAI
+              </button>
+            </div>
+          )}
+
+          {selectedDoor && (
+            <div className="space-y-2.5 text-xs">
+              <p className="font-display font-bold text-sm">Pintu Terkunci</p>
+              {renderScaleControl(selection!, getEffectiveScale(selectedDoor))}
+              <label className="font-bold block">
+                Label Pintu
+                <input
+                  type="text"
+                  value={selectedDoor.label || ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      doors: (p.doors || []).map((dr) =>
+                        dr.id === selectedDoor.id ? { ...dr, label: e.target.value } : dr
+                      ),
+                    }))
+                  }
+                  className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                />
+              </label>
+              <label className="font-bold block">
+                Syarat Pembuka Pintu
+                <select
+                  value={selectedDoor.openBy}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      doors: (p.doors || []).map((dr) =>
+                        dr.id === selectedDoor.id
+                          ? { ...dr, openBy: e.target.value as DoorPlacement['openBy'] }
+                          : dr
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="switch">Saluran Sakelar (Tuas / Pelat)</option>
+                  <option value="key">Kunci Koleksi (Emas / Rubi / Zamrud)</option>
+                </select>
+              </label>
+              {selectedDoor.openBy === 'switch' ? (
+                <label className="font-bold block">
+                  Saluran Pembuka
+                  <select
+                    value={selectedDoor.channelId || 'A'}
+                    onChange={(e) => {
+                      pushUndoSnapshot();
+                      setDraft((p) => ({
+                        ...p,
+                        doors: (p.doors || []).map((dr) =>
+                          dr.id === selectedDoor.id
+                            ? { ...dr, channelId: e.target.value as LogicChannelId }
+                            : dr
+                        ),
+                      }));
+                    }}
+                    className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  >
+                    {(['A', 'B', 'C', 'D'] as LogicChannelId[]).map((ch) => (
+                      <option key={ch} value={ch}>
+                        Saluran {ch}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label className="font-bold block">
+                  Warna Kunci Diperlukan
+                  <select
+                    value={selectedDoor.keyColor || 'gold'}
+                    onChange={(e) => {
+                      pushUndoSnapshot();
+                      setDraft((p) => ({
+                        ...p,
+                        doors: (p.doors || []).map((dr) =>
+                          dr.id === selectedDoor.id
+                            ? { ...dr, keyColor: e.target.value as DoorPlacement['keyColor'] }
+                            : dr
+                        ),
+                      }));
+                    }}
+                    className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  >
+                    <option value="gold">Kunci Emas (Gold)</option>
+                    <option value="ruby">Kunci Rubi (Merah)</option>
+                    <option value="emerald">Kunci Zamrud (Hijau)</option>
+                  </select>
+                </label>
+              )}
+              <button
+                onClick={() => {
+                  pushUndoSnapshot();
+                  const dims = getItemDims(selectedDoor.spriteId, getEffectiveScale(selectedDoor));
+                  setDraft((p) => ({
+                    ...p,
+                    doors: (p.doors || []).map((dr) =>
+                      dr.id === selectedDoor.id
+                        ? { ...dr, y: findSafeSurfaceY(p, dr.x + dims.w / 2, dims.h) }
+                        : dr
+                    ),
+                  }));
+                }}
+                className="pixel-btn w-full bg-[#EEF8FF] py-1.5 rounded-lg font-pixel text-[10px]"
+              >
+                TARUH RAPAT DI LANTAI
+              </button>
+            </div>
+          )}
+
+          {selectedTriggerZone && (
+            <div className="space-y-2.5 text-xs">
+              <p className="font-display font-bold text-sm flex items-center gap-1.5">
+                <MessageSquare className="w-4 h-4 text-[#0284C7]" /> Zona Pemicu Area
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="font-bold block">
+                  Lebar: {selectedTriggerZone.width}px
+                  <input
+                    type="range"
+                    min={48}
+                    max={360}
+                    step={12}
+                    value={selectedTriggerZone.width}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        triggerZones: (p.triggerZones || []).map((tz) =>
+                          tz.id === selectedTriggerZone.id
+                            ? { ...tz, width: Number(e.target.value) }
+                            : tz
+                        ),
+                      }))
+                    }
+                    className="w-full mt-1 accent-[#0284C7]"
+                  />
+                </label>
+                <label className="font-bold block">
+                  Tinggi: {selectedTriggerZone.height}px
+                  <input
+                    type="range"
+                    min={48}
+                    max={320}
+                    step={12}
+                    value={selectedTriggerZone.height}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        triggerZones: (p.triggerZones || []).map((tz) =>
+                          tz.id === selectedTriggerZone.id
+                            ? { ...tz, height: Number(e.target.value) }
+                            : tz
+                        ),
+                      }))
+                    }
+                    className="w-full mt-1 accent-[#0284C7]"
+                  />
+                </label>
+              </div>
+              <label className="font-bold block">
+                Aksi Saat Tersentuh Pemain
+                <select
+                  value={selectedTriggerZone.actionType}
+                  onChange={(e) => {
+                    pushUndoSnapshot();
+                    setDraft((p) => ({
+                      ...p,
+                      triggerZones: (p.triggerZones || []).map((tz) =>
+                        tz.id === selectedTriggerZone.id
+                          ? { ...tz, actionType: e.target.value as TriggerZonePlacement['actionType'] }
+                          : tz
+                      ),
+                    }));
+                  }}
+                  className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                >
+                  <option value="dialog">Tampilkan Pesan Dialog</option>
+                  <option value="weather_shift">Ubah Cuaca Stage</option>
+                  <option value="camera_focus">Fokus Kamera Sementara</option>
+                </select>
+              </label>
+              {selectedTriggerZone.actionType === 'dialog' && (
+                <>
+                  <label className="font-bold block">
+                    Judul Dialog
+                    <input
+                      type="text"
+                      value={selectedTriggerZone.title || ''}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          triggerZones: (p.triggerZones || []).map((tz) =>
+                            tz.id === selectedTriggerZone.id ? { ...tz, title: e.target.value } : tz
+                          ),
+                        }))
+                      }
+                      className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                    />
+                  </label>
+                  <label className="font-bold block">
+                    Isi Pesan Pemicu
+                    <textarea
+                      rows={2}
+                      value={selectedTriggerZone.message || ''}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          triggerZones: (p.triggerZones || []).map((tz) =>
+                            tz.id === selectedTriggerZone.id ? { ...tz, message: e.target.value } : tz
+                          ),
+                        }))
+                      }
+                      className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                    />
+                  </label>
+                </>
+              )}
+              {selectedTriggerZone.actionType === 'weather_shift' && (
+                <label className="font-bold block">
+                  Cuaca Target
+                  <select
+                    value={selectedTriggerZone.targetWeather || 'surya'}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        triggerZones: (p.triggerZones || []).map((tz) =>
+                          tz.id === selectedTriggerZone.id
+                            ? {
+                                ...tz,
+                                targetWeather: e.target.value as TriggerZonePlacement['targetWeather'],
+                              }
+                            : tz
+                        ),
+                      }))
+                    }
+                    className="w-full mt-0.5 px-2 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  >
+                    <option value="surya">Cerah Surya</option>
+                    <option value="dewi_sri">Hujan Dewi Sri</option>
+                    <option value="bayu">Angin Bayu</option>
+                    <option value="kabut_semar">Kabut Semar</option>
+                  </select>
+                </label>
+              )}
+              {selectedTriggerZone.actionType === 'camera_focus' && (
+                <label className="font-bold block">
+                  Koordinat Fokus X (px)
+                  <input
+                    type="number"
+                    value={selectedTriggerZone.focusX ?? selectedTriggerZone.x}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        triggerZones: (p.triggerZones || []).map((tz) =>
+                          tz.id === selectedTriggerZone.id
+                            ? { ...tz, focusX: Number(e.target.value) || 0 }
+                            : tz
+                        ),
+                      }))
+                    }
+                    className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border-2 border-[#3B2F4A] bg-white"
+                  />
+                </label>
+              )}
+              <label className="flex items-center gap-2 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedTriggerZone.triggerOnce ?? true}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      triggerZones: (p.triggerZones || []).map((tz) =>
+                        tz.id === selectedTriggerZone.id ? { ...tz, triggerOnce: e.target.checked } : tz
+                      ),
+                    }))
+                  }
+                />
+                <span>Picu Sekali Saja</span>
+              </label>
+            </div>
+          )}
+
+          {selectedCustomObject && (() => {
+            const cdef = customSprites.find((s) => s.id === selectedCustomObject.customSpriteId);
+            return (
+              <div className="space-y-2.5 text-xs">
+                <p className="font-display font-bold text-sm">
+                  {cdef?.name || 'Objek Pixel Art Kustom'}
+                </p>
+                <p className="text-[11px] font-bold text-[#7E22CE]">
+                  Peran: {cdef ? CUSTOM_SPRITE_ROLE_LABELS[cdef.role] : 'Kustom'}
+                </p>
+                {renderScaleControl(selection!, getEffectiveScale(selectedCustomObject))}
+                {cdef?.role === 'collectible' && (
+                  <label className="font-bold block">
+                    Poin Bintang: {selectedCustomObject.points ?? 30}
+                    <input
+                      type="range"
+                      min={5}
+                      max={150}
+                      step={5}
+                      value={selectedCustomObject.points ?? 30}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          customObjects: (p.customObjects || []).map((co) =>
+                            co.id === selectedCustomObject.id
+                              ? { ...co, points: Number(e.target.value) }
+                              : co
+                          ),
+                        }))
+                      }
+                      className="w-full mt-1 accent-[#FDE047]"
+                    />
+                  </label>
+                )}
+                {cdef?.role === 'enemy' && (
+                  <label className="font-bold block">
+                    Kecepatan Patroli: {selectedCustomObject.speed ?? 65}
+                    <input
+                      type="range"
+                      min={20}
+                      max={160}
+                      step={5}
+                      value={selectedCustomObject.speed ?? 65}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          customObjects: (p.customObjects || []).map((co) =>
+                            co.id === selectedCustomObject.id
+                              ? { ...co, speed: Number(e.target.value) }
+                              : co
+                          ),
+                        }))
+                      }
+                      className="w-full mt-1 accent-[#A855F7]"
+                    />
+                  </label>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -5428,6 +8245,151 @@ export function EnvironmentEditor({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Quick Playtest Overlay Modal */}
+      {quickPlayMode !== 'none' && (
+        <div className="fixed inset-0 z-50 bg-[#1E162B]/90 backdrop-blur-xs flex flex-col items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className={`w-full space-y-2 ${isPortrait ? 'max-w-[440px]' : 'max-w-5xl'}`}>
+            <div className="pixel-panel rounded-2xl px-4 py-2 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-pixel text-[11px] bg-[#C4B5FD] text-[#3B2F4A] px-2.5 py-1 rounded-lg border border-[#3B2F4A] flex items-center gap-1">
+                  <FlaskConical className="w-3.5 h-3.5" /> TES STUDIO
+                </span>
+                <button
+                  onClick={() => {
+                    soundFX.interact();
+                    setPlaytestNonce((n) => n + 1);
+                    setQuickPlayMode('spawn');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-pixel text-[10px] border border-[#3B2F4A] ${
+                    quickPlayMode === 'spawn' ? 'bg-[#FDE047]' : 'bg-white'
+                  }`}
+                >
+                  SPAWN
+                </button>
+                <button
+                  onClick={() => {
+                    soundFX.interact();
+                    setPlaytestNonce((n) => n + 1);
+                    setQuickPlayMode('camera');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-pixel text-[10px] border border-[#3B2F4A] ${
+                    quickPlayMode === 'camera' ? 'bg-[#BAE6FD]' : 'bg-white'
+                  }`}
+                >
+                  KAMERA
+                </button>
+                <button
+                  onClick={() => {
+                    soundFX.interact();
+                    setQuickPlayDebug((d) => !d);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-pixel text-[10px] border border-[#3B2F4A] flex items-center gap-1 ${
+                    quickPlayDebug ? 'bg-[#DCFCE7] text-[#166534]' : 'bg-white text-[#3B2F4A]'
+                  }`}
+                  title="Tampilkan kotak hitbox"
+                >
+                  <Bug className="w-3.5 h-3.5" />
+                  DEBUG {quickPlayDebug ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <button
+                onClick={() => {
+                  soundFX.interact();
+                  setQuickPlayMode('none');
+                }}
+                className="pixel-btn bg-[#FFE4EC] hover:bg-[#FFCDD9] px-3.5 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                EDIT (Esc)
+              </button>
+            </div>
+
+            <PlatformerCanvas
+              stageId={stageId}
+              customLevel={draft}
+              isPortrait={isPortrait}
+              orientationMode={orientationMode}
+              onCycleOrientation={onCycleOrientation}
+              spawnOverride={
+                quickPlayMode === 'camera'
+                  ? {
+                      x: Math.round(cameraX + VIEWPORT_W / 2),
+                      y: Math.round(cameraY + VIEWPORT_H / 2),
+                      nonce: playtestNonce,
+                      label: 'Posisi Kamera Studio',
+                    }
+                  : {
+                      x: draft.spawnX,
+                      y: draft.spawnY,
+                      nonce: playtestNonce,
+                      label: 'Titik Spawn',
+                    }
+              }
+              quickPlayMode={quickPlayMode}
+              onExitQuickPlay={() => setQuickPlayMode('none')}
+              heroOverride={
+                activeWorldId && projectForm.stages.some((s) => s.worldId === activeWorldId)
+                  ? projectForm.hero
+                  : null
+              }
+              hudMode={
+                activeWorldId && projectForm.stages.some((s) => s.worldId === activeWorldId)
+                  ? projectForm.hudMode || 'pure_arcade'
+                  : 'rpg_sakura'
+              }
+              customSprites={customSprites}
+              initialDebugOverlay={quickPlayDebug}
+              rpgState={rpgState}
+              muted={false}
+              externalPaused={false}
+              onToggleMute={() => {}}
+              onGainRewards={() => {}}
+              onGainMeditationExp={() => {}}
+              onGainMaterial={() => {}}
+              onSolveRelief={() => {}}
+              onDiscoverSecret={() => {}}
+              onDiscoverWaypoint={() => {}}
+              onCollectConsumable={() => {}}
+              onSideQuestProgress={() => {}}
+              onAcceptSideQuest={() => {}}
+              onClaimSideQuest={() => {}}
+              onOpenQuests={() => {}}
+              onOpenFastTravel={() => {}}
+              onOpenSkillMap={() => {}}
+              onOpenWardrobe={() => {}}
+              onOpenCraft={() => {}}
+              onOpenLegend={() => {}}
+              onOpenEditor={() => setQuickPlayMode('none')}
+              onCapturePhoto={() => {}}
+              onUseConsumable={() => false}
+              onStageComplete={() => {
+                setStatusToast('Uji coba stage selesai! Kembali ke editor.');
+                setQuickPlayMode('none');
+              }}
+              onBackToMap={() => setQuickPlayMode('none')}
+            />
+          </div>
+        </div>
+      )}
+
+      {showPixelArtModal && (
+        <PixelArtEditorModal
+          sprites={customSprites}
+          initialSpriteId={placingCustomSpriteId}
+          onSaveSprite={(sp) => {
+            onSaveCustomSprite?.(sp);
+            setPlacingCustomSpriteId(sp.id);
+            setStatusToast(`Sprite "${sp.name}" tersimpan!`);
+          }}
+          onDeleteSprite={(sid) => {
+            onDeleteCustomSprite?.(sid);
+            if (placingCustomSpriteId === sid) setPlacingCustomSpriteId(null);
+            setStatusToast('Sprite kustom dihapus.');
+          }}
+          onClose={() => setShowPixelArtModal(false)}
+        />
       )}
     </div>
   );

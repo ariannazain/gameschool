@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Download, Grid, Layers, Play, Pause, Search } from 'lucide-react';
+import { ArrowLeft, Download, Grid, Layers, MonitorSmartphone, Play, Pause, Search } from 'lucide-react';
 import { ALL_SPRITES } from '../assets/schoolSprites';
 import {
   PixelSpriteDef,
@@ -9,6 +9,10 @@ import {
   getSpriteDimensions,
 } from '../assets/pixelPalette';
 import { PixelSpritePreview } from './PixelSpritePreview';
+import {
+  DisplayOrientationMode,
+  getOrientationShortLabel,
+} from '../utils/studioNavigation';
 import { soundFX } from '../audio/chiptune';
 
 const CATEGORIES: Array<'Semua' | SpriteCategory> = [
@@ -23,7 +27,17 @@ const CATEGORIES: Array<'Semua' | SpriteCategory> = [
   'Platformer',
 ];
 
-export function AssetGallery({ onBack }: { onBack?: () => void }) {
+export function AssetGallery({
+  onBack,
+  isPortrait = false,
+  orientationMode = 'auto',
+  onCycleOrientation,
+}: {
+  onBack?: () => void;
+  isPortrait?: boolean;
+  orientationMode?: DisplayOrientationMode;
+  onCycleOrientation?: () => void;
+}) {
   const [category, setCategory] = useState<'Semua' | SpriteCategory>('Semua');
   const [exportScale, setExportScale] = useState<1 | 4 | 8>(8);
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,36 +67,48 @@ export function AssetGallery({ onBack }: { onBack?: () => void }) {
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto space-y-5 pb-10">
+    <div className={`w-full mx-auto space-y-4 pb-10 ${isPortrait ? 'max-w-[440px]' : 'max-w-6xl'}`}>
       {/* Gallery Header & Controls */}
-      <div className="pixel-panel rounded-2xl p-5 bg-[#FFFDF9] space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="pixel-panel rounded-2xl p-4 sm:p-5 bg-[#FFFDF9] space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {onBack && (
               <button
                 onClick={onBack}
-                className="pixel-btn bg-[#F3EDF7] hover:bg-[#E7DDF0] px-3 py-2 rounded-xl font-pixel text-xs flex items-center gap-1.5 shrink-0"
+                className="pixel-btn min-h-[42px] bg-[#F3EDF7] hover:bg-[#E7DDF0] px-3 py-2 rounded-xl font-pixel text-xs flex items-center gap-1.5 shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" />
-                KEMBALI
+                <span>BERANDA</span>
               </button>
             )}
             <div>
-              <p className="font-pixel text-[11px] text-[#FF6B8B]">GALERI ASET PIXEL ART</p>
-              <h1 className="font-display text-2xl font-bold text-[#3B2F4A]">
-                Karakter & Benda Sekolah PNG
+              <p className="font-pixel text-[10px] text-[#B45309]">GALERI ASET</p>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#3B2F4A]">
+                Sprite Pixel Art PNG
               </h1>
             </div>
           </div>
 
-          <button
-            onClick={handleDownloadSheet}
-            disabled={filtered.length === 0}
-            className="pixel-btn bg-[#86EFAC] hover:bg-[#6EE7B7] text-[#3B2F4A] px-5 py-3 rounded-xl font-pixel text-xs flex items-center gap-2 shrink-0 disabled:opacity-50"
-          >
-            <Layers className="w-4 h-4" />
-            UNDUH SHEET ({filtered.length})
-          </button>
+          <div className="flex items-center gap-2">
+            {onCycleOrientation && (
+              <button
+                onClick={onCycleOrientation}
+                className="pixel-btn min-h-[42px] bg-[#E0F2FE] hover:bg-[#BAE6FD] px-2.5 py-2 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+                title={`Mode Layar: ${getOrientationShortLabel(orientationMode)}`}
+              >
+                <MonitorSmartphone className="w-4 h-4 text-[#0369A1]" />
+                <span>{getOrientationShortLabel(orientationMode)}</span>
+              </button>
+            )}
+            <button
+              onClick={handleDownloadSheet}
+              disabled={filtered.length === 0}
+              className="pixel-btn min-h-[42px] bg-[#86EFAC] hover:bg-[#6EE7B7] text-[#3B2F4A] px-4 py-2 rounded-xl font-pixel text-xs flex items-center gap-2 shrink-0 disabled:opacity-50"
+            >
+              <Layers className="w-4 h-4" />
+              <span>SHEET ({filtered.length})</span>
+            </button>
+          </div>
         </div>
 
         {/* Filter Bar + Search + Export Scale */}
@@ -154,7 +180,13 @@ export function AssetGallery({ onBack }: { onBack?: () => void }) {
           <p className="text-sm text-[#5C4B6E]">Coba pilih kategori lain atau hapus kata kunci pencarian.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div
+          className={`grid gap-4 ${
+            isPortrait
+              ? 'grid-cols-1'
+              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+          }`}
+        >
           {filtered.map((sprite) => {
             const dims = getSpriteDimensions(sprite.frames[0]);
             const manualFrame = selectedFrames[sprite.id];

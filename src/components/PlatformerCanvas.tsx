@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Backpack,
   BookOpen,
+  Bug,
   Camera,
   CheckCircle2,
   CloudRain,
@@ -18,7 +19,10 @@ import {
   KeyRound,
   Layers,
   Leaf,
-  Paintbrush,
+  MonitorSmartphone,
+  Music,
+  Pause,
+  Play,
   RotateCcw,
   ScrollText,
   ShieldAlert,
@@ -30,29 +34,51 @@ import {
   Volume2,
   VolumeX,
   Wind,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import {
+  DisplayOrientationMode,
+  getOrientationShortLabel,
+} from '../utils/studioNavigation';
+import {
   BiomeTileType,
   BossCollectibleDrop,
   BossSpriteId,
+  CustomObjectPlacement,
   DEFAULT_BOSS_DROPS,
+  DoorPlacement,
   getEffectiveScale,
   GROUND_GRID_ROW,
   GROUND_Y,
+  HazardMotionPattern,
   LEVELS,
   LevelConfig,
+  LogicChannelId,
   ObjectLayer,
   PIXEL_SCALE,
   PlatformBlockSpriteId,
   PropPlacement,
   PuzzlePlacement,
   StageId,
+  SwitchPlacement,
   TILE_GRID_SIZE,
+  TriggerZonePlacement,
   VIEWPORT_H,
   VIEWPORT_W,
+  WinConditionType,
 } from '../game/levels';
+import {
+  formatSpeedrunTime,
+  GameProjectHeroConfig,
+  ProjectHudMode,
+} from '../game/gameProjects';
+import {
+  CustomSpriteDef,
+  loadCustomSprites,
+  renderCustomSpriteToCanvas,
+} from '../game/customSprites';
 import { getSpriteDimensions, renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { soundFX } from '../audio/chiptune';
@@ -103,7 +129,14 @@ import { InlineNpcChat } from './InlineNpcChat';
 interface PlatformerCanvasProps {
   stageId: StageId;
   customLevel?: LevelConfig;
-  spawnOverride?: { x: number; nonce: number; label?: string } | null;
+  spawnOverride?: { x: number; y?: number; nonce: number; label?: string } | null;
+  quickPlayMode?: 'spawn' | 'camera';
+  onExitQuickPlay?: () => void;
+  heroOverride?: GameProjectHeroConfig | null;
+  hudMode?: ProjectHudMode;
+  customSprites?: CustomSpriteDef[];
+  initialDebugOverlay?: boolean;
+  bestTimeMs?: number | null;
   rpgState: PlayerRpgState;
   muted: boolean;
   externalPaused: boolean;
@@ -130,8 +163,11 @@ interface PlatformerCanvasProps {
   onUseConsumable: (id: ConsumableId) => boolean;
   onCollectTrophy?: (trophyId: string, name: string) => void;
   onRecordSurvivalTime?: (sec: number) => void;
-  onStageComplete: (stageScore: number) => void;
+  onStageComplete: (stageScore: number, stageTimeMs?: number) => void;
   onBackToMap: () => void;
+  isPortrait?: boolean;
+  orientationMode?: DisplayOrientationMode;
+  onCycleOrientation?: () => void;
 }
 
 interface Particle {
@@ -200,6 +236,13 @@ export function PlatformerCanvas({
   stageId,
   customLevel,
   spawnOverride,
+  quickPlayMode,
+  onExitQuickPlay,
+  heroOverride,
+  hudMode = 'rpg_sakura',
+  customSprites,
+  initialDebugOverlay = false,
+  bestTimeMs,
   rpgState,
   muted,
   externalPaused,
@@ -228,20 +271,28 @@ export function PlatformerCanvas({
   onRecordSurvivalTime,
   onStageComplete,
   onBackToMap,
+  isPortrait = false,
+  orientationMode = 'auto',
+  onCycleOrientation,
 }: PlatformerCanvasProps) {
+  const isPureArcade = hudMode === 'pure_arcade';
   const level = customLevel ?? LEVELS[stageId];
-  const isSurvivalMode = level.gameMode === 'survival';
+  const levelRules = level.rules || {};
+  const isSurvivalMode = level.gameMode === 'survival' || levelRules.winCondition === 'survival';
+  const winCondition: WinConditionType = isSurvivalMode
+    ? 'survival'
+    : levelRules.winCondition ?? 'reach_flag';
   const missionPropDef = level.props.find((pr) => pr.isMissionTrigger);
-  const hasMissionProp = Boolean(missionPropDef) && !isSurvivalMode;
+  const hasMissionProp = Boolean(missionPropDef) && !isSurvivalMode && winCondition === 'reach_flag';
   const missionTargetSpriteId = missionPropDef?.spriteId || 'kelas_kotak_rahasia';
   const mainQuest = getResolvedMainQuest(stageId, rpgState);
-  const kiraName = getResolvedKiraName(rpgState);
-  const mochiName = getResolvedMochiName(rpgState);
+  const kiraName = heroOverride?.heroName?.trim() || getResolvedKiraName(rpgState);
+  const mochiName = heroOverride?.petName?.trim() || getResolvedMochiName(rpgState);
   const stageLegend = LOCAL_LEGENDS.find((l) => l.stageId === stageId);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const hasExtraHeart = rpgState.unlockedSkills.includes('extra_heart');
-  const maxHearts = hasExtraHeart ? 4 : 3;
+  const maxHearts = levelRules.startingHearts ?? (hasExtraHeart ? 4 : 3);
 
   const [restartNonce, setRestartNonce] = useState(0);
   const [score, setScore] = useState(0);
@@ -254,6 +305,20 @@ export function PlatformerCanvas({
   const [nearbyProp, setNearbyProp] = useState<PropPlacement | null>(null);
   const [nearbyPuzzle, setNearbyPuzzle] = useState<PuzzlePlacement | null>(null);
   const [nearbyAnimal, setNearbyAnimal] = useState<NearbyAnimalUi | null>(null);
+  const [nearbyWarpUi, setNearbyWarpUi] = useState<{
+    id: string;
+    label?: string;
+    warpCode: string;
+  } | null>(null);
+  const [checkpointActiveUi, setCheckpointActiveUi] = useState<string | null>(null);
+  const [starProgressUi, setStarProgressUi] = useState<{ collected: number; total: number }>({
+    collected: 0,
+    total: 0,
+  });
+  const [bossProgressUi, setBossProgressUi] = useState<{ defeated: number; total: number }>({
+    defeated: 0,
+    total: 0,
+  });
   const [tamedPetsUi, setTamedPetsUi] = useState<TamedPetUi[]>([]);
   const [keyCountUi, setKeyCountUi] = useState(0);
   const [activeBossHud, setActiveBossHud] = useState<{
@@ -282,6 +347,47 @@ export function PlatformerCanvas({
   const [meditatingUi, setMeditatingUi] = useState(false);
   const [comboLabel, setComboLabel] = useState<string | null>(null);
   const [followCamera, setFollowCamera] = useState<boolean>(level.cameraFollow ?? true);
+  const [manualPaused, setManualPaused] = useState(false);
+  const [showDebugOverlay, setShowDebugOverlay] = useState<boolean>(Boolean(initialDebugOverlay));
+  const [bgmMutedUi, setBgmMutedUi] = useState<boolean>(() => soundFX.isBgmMuted());
+  const [elapsedRunMsUi, setElapsedRunMsUi] = useState(0);
+  const [activeChannelsUi, setActiveChannelsUi] = useState<Record<LogicChannelId, boolean>>({
+    A: false,
+    B: false,
+    C: false,
+    D: false,
+  });
+  const [keyCountsByColorUi, setKeyCountsByColorUi] = useState<{
+    gold: number;
+    ruby: number;
+    emerald: number;
+  }>({ gold: 0, ruby: 0, emerald: 0 });
+  const [nearbySwitchUi, setNearbySwitchUi] = useState<{
+    id: string;
+    channelId: LogicChannelId;
+    label?: string;
+    active: boolean;
+  } | null>(null);
+
+  const customSpriteMap = React.useMemo(() => {
+    const list = customSprites ?? loadCustomSprites();
+    const map: Record<string, CustomSpriteDef> = {};
+    for (const s of list) map[s.id] = s;
+    return map;
+  }, [customSprites]);
+  const customSpriteMapRef = useRef(customSpriteMap);
+  useEffect(() => {
+    customSpriteMapRef.current = customSpriteMap;
+  }, [customSpriteMap]);
+
+  useEffect(() => {
+    setShowDebugOverlay(Boolean(initialDebugOverlay));
+  }, [initialDebugOverlay]);
+
+  const showDebugOverlayRef = useRef(showDebugOverlay);
+  useEffect(() => {
+    showDebugOverlayRef.current = showDebugOverlay;
+  }, [showDebugOverlay]);
 
   const keysRef = useRef({
     left: false,
@@ -319,29 +425,37 @@ export function PlatformerCanvas({
   const skillCooldownsRef = useRef<Partial<Record<SkillId, number>>>({});
   const weatherRef = useRef<WeatherId>('surya');
   const seasonRef = useRef<SeasonId>(resolveSeasonForLevel(level, 0));
+  const cameraFocusOverrideRef = useRef<{ x: number; timer: number } | null>(null);
 
   useEffect(() => {
     missionDoneRef.current = missionDone;
   }, [missionDone]);
 
+  const isAnyPaused =
+    manualPaused ||
+    showMissionModal ||
+    showReliefModal ||
+    activePuzzleModal !== null ||
+    activeNpcId !== null ||
+    stageCleared ||
+    survivalOver ||
+    externalPaused;
+
   useEffect(() => {
-    pausedRef.current =
-      showMissionModal ||
-      showReliefModal ||
-      activePuzzleModal !== null ||
-      activeNpcId !== null ||
-      stageCleared ||
-      survivalOver ||
-      externalPaused;
-  }, [
-    showMissionModal,
-    showReliefModal,
-    activePuzzleModal,
-    activeNpcId,
-    stageCleared,
-    survivalOver,
-    externalPaused,
-  ]);
+    pausedRef.current = isAnyPaused;
+  }, [isAnyPaused]);
+
+  useEffect(() => {
+    const bgmId = level.bgmId || 'none';
+    if (bgmId !== 'none' && !isAnyPaused && !muted && !bgmMutedUi) {
+      soundFX.startBgm(bgmId);
+    } else {
+      soundFX.stopBgm();
+    }
+    return () => {
+      soundFX.stopBgm();
+    };
+  }, [bgmMutedUi, isAnyPaused, level.bgmId, muted]);
 
   const simRef = useRef<{
     player: {
@@ -384,6 +498,14 @@ export function PlatformerCanvas({
       layer: ObjectLayer;
       zIndex: number;
       used: boolean;
+      broken: boolean;
+      breakable?: boolean;
+      oneWay: boolean;
+      crumble: boolean;
+      crumbleTimer: number;
+      respawnTimer: number;
+      hitsRemaining: number;
+      bouncePower?: number;
       bumpY: number;
       rewardText?: string;
       rewardConsumable?: ConsumableId;
@@ -402,6 +524,7 @@ export function PlatformerCanvas({
       consumableId?: ConsumableId;
       questTag?: string;
       isKey?: boolean;
+      keyColor?: 'gold' | 'ruby' | 'emerald';
       trophyId?: string;
       bonusText?: string;
       collected: boolean;
@@ -422,6 +545,7 @@ export function PlatformerCanvas({
       layer: ObjectLayer;
       zIndex: number;
       speed: number;
+      channelId?: LogicChannelId;
       progress: number;
       dir: 1 | -1;
     }>;
@@ -440,8 +564,41 @@ export function PlatformerCanvas({
       phase: number;
       active: boolean;
       disabledBySwitchId?: string;
+      channelId?: LogicChannelId;
       disabled: boolean;
+      motionPattern: HazardMotionPattern;
+      motionRange: number;
+      motionSpeed: number;
     }>;
+    checkpoints: Array<{
+      id: string;
+      spriteId: 'item_checkpoint_flag';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
+      activated: boolean;
+      label?: string;
+    }>;
+    warps: Array<{
+      id: string;
+      spriteId: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      scale: number;
+      layer: ObjectLayer;
+      zIndex: number;
+      warpCode: string;
+      targetWarpId?: string;
+      label?: string;
+    }>;
+    activeCheckpoint: { id: string; x: number; y: number; label?: string } | null;
+    warpCooldown: number;
     puzzles: Array<
       PuzzlePlacement & {
         w: number;
@@ -546,6 +703,51 @@ export function PlatformerCanvas({
     terrainTypeMap: Map<string, BiomeTileType>;
     swayImpulses: Record<string, number>;
     keysCount: number;
+    keyInventory: { gold: number; ruby: number; emerald: number };
+    activeChannels: Record<LogicChannelId, boolean>;
+    switches: Array<
+      SwitchPlacement & {
+        w: number;
+        h: number;
+        scale: number;
+        layer: ObjectLayer;
+        zIndex: number;
+        active: boolean;
+        lockedDone: boolean;
+        wasPressed: boolean;
+      }
+    >;
+    doors: Array<
+      DoorPlacement & {
+        w: number;
+        h: number;
+        scale: number;
+        layer: ObjectLayer;
+        zIndex: number;
+        open: boolean;
+      }
+    >;
+    triggerZones: Array<
+      TriggerZonePlacement & {
+        triggered: boolean;
+        wasInside: boolean;
+      }
+    >;
+    customObjects: Array<
+      CustomObjectPlacement & {
+        w: number;
+        h: number;
+        scale: number;
+        layer: ObjectLayer;
+        zIndex: number;
+        dir: 1 | -1;
+        alive: boolean;
+        collected: boolean;
+        minX: number;
+        maxX: number;
+        speed: number;
+      }
+    >;
     particles: Particle[];
     leaves: AmbientLeaf[];
     rainDrops: Array<{ x: number; y: number; speed: number; len: number }>;
@@ -558,9 +760,12 @@ export function PlatformerCanvas({
     mudSlowTimer: number;
     iceSlideTimer: number;
     time: number;
+    elapsedRunMs: number;
     nearbyPropId: string | null;
     nearbyPuzzleId: string | null;
     nearbyAnimalId: string | null;
+    nearbyWarpId: string | null;
+    nearbySwitchId: string | null;
     inWater: boolean;
   } | null>(null);
 
@@ -568,9 +773,11 @@ export function PlatformerCanvas({
   useEffect(() => {
     const startX = spawnOverride ? spawnOverride.x : level.spawnX;
     const startY =
-      !spawnOverride && typeof level.spawnY === 'number'
-        ? level.spawnY
-        : findSafeSurfaceY(level, startX + 20, 66);
+      spawnOverride && typeof spawnOverride.y === 'number'
+        ? spawnOverride.y
+        : !spawnOverride && typeof level.spawnY === 'number'
+          ? level.spawnY
+          : findSafeSurfaceY(level, startX + 20, 66);
 
     let lowestWorldY = level.customTerrain ? startY + 66 : GROUND_Y;
     for (const t of level.terrainTiles || []) {
@@ -600,7 +807,8 @@ export function PlatformerCanvas({
 
     setScore(0);
     scoreRef.current = 0;
-    const initHearts = rpgRef.current.unlockedSkills.includes('extra_heart') ? 4 : 3;
+    const initHearts =
+      level.rules?.startingHearts ?? (rpgRef.current.unlockedSkills.includes('extra_heart') ? 4 : 3);
     setHearts(initHearts);
     heartsRef.current = initHearts;
     setMissionDone(!hasMissionProp);
@@ -620,8 +828,22 @@ export function PlatformerCanvas({
     setNearbyProp(null);
     setNearbyPuzzle(null);
     setNearbyAnimal(null);
+    setNearbyWarpUi(null);
+    setCheckpointActiveUi(null);
+    const starOnlyCount = level.collectibles.filter((c) => c.spriteId === 'item_bintang_siber').length;
+    setStarProgressUi({
+      collected: 0,
+      total: starOnlyCount > 0 ? starOnlyCount : level.collectibles.length,
+    });
+    setBossProgressUi({ defeated: 0, total: (level.bosses ?? []).length });
     setTamedPetsUi([]);
     setKeyCountUi(0);
+    setKeyCountsByColorUi({ gold: 0, ruby: 0, emerald: 0 });
+    setActiveChannelsUi({ A: false, B: false, C: false, D: false });
+    setNearbySwitchUi(null);
+    setManualPaused(false);
+    setElapsedRunMsUi(0);
+    cameraFocusOverrideRef.current = null;
     setActiveBossHud(null);
     setMeditatingUi(false);
     setComboLabel(null);
@@ -735,6 +957,15 @@ export function PlatformerCanvas({
           layer: b.layer || 'mid',
           zIndex: b.zIndex ?? 0,
           used: false,
+          broken: false,
+          breakable: b.breakable ?? b.spriteId === 'tile_blok_pecah',
+          oneWay: b.oneWay ?? b.spriteId === 'platform_satu_arah',
+          crumble: b.crumble ?? b.spriteId === 'platform_rapuh',
+          crumbleTimer: 0,
+          respawnTimer: 0,
+          hitsRemaining:
+            b.spriteId === 'tile_blok_koin_multi' ? (b.maxHits ?? 3) : 1,
+          bouncePower: b.bouncePower,
           bumpY: 0,
         };
       }),
@@ -742,6 +973,15 @@ export function PlatformerCanvas({
         const spr = SPRITE_MAP[c.spriteId];
         const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 12, height: 12 };
         const sc = getEffectiveScale(c);
+        const inferredColor =
+          c.keyColor ??
+          (c.spriteId === 'item_kunci_merah'
+            ? 'ruby'
+            : c.spriteId === 'item_kunci_hijau'
+              ? 'emerald'
+              : c.spriteId === 'item_kunci_emas' || c.isKey
+                ? 'gold'
+                : undefined);
         return {
           ...c,
           scale: sc,
@@ -749,7 +989,8 @@ export function PlatformerCanvas({
           zIndex: c.zIndex ?? 0,
           w: dims.width * sc,
           h: dims.height * sc,
-          isKey: c.isKey || c.spriteId === 'item_kunci_emas',
+          isKey: Boolean(c.isKey || inferredColor),
+          keyColor: inferredColor,
           collected: false,
         };
       }),
@@ -788,6 +1029,7 @@ export function PlatformerCanvas({
           layer: mp.layer || 'mid',
           zIndex: mp.zIndex ?? 0,
           speed: Math.max(20, mp.speed || 80),
+          channelId: mp.channelId,
           progress: 0,
           dir: 1,
         };
@@ -811,9 +1053,52 @@ export function PlatformerCanvas({
           phase: idx * 0.85,
           active: true,
           disabledBySwitchId: hz.disabledBySwitchId,
+          channelId: hz.channelId,
           disabled: false,
+          motionPattern: hz.motionPattern || 'static',
+          motionRange: hz.motionRange ?? 72,
+          motionSpeed: hz.motionSpeed ?? 2,
         };
       }),
+      checkpoints: (level.checkpoints ?? []).map((cp) => {
+        const spr = SPRITE_MAP[cp.spriteId];
+        const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 28 };
+        const sc = getEffectiveScale(cp);
+        return {
+          id: cp.id,
+          spriteId: cp.spriteId,
+          x: cp.x,
+          y: cp.y,
+          w: dims.width * sc,
+          h: dims.height * sc,
+          scale: sc,
+          layer: cp.layer || 'mid',
+          zIndex: cp.zIndex ?? 0,
+          activated: false,
+          label: cp.label,
+        };
+      }),
+      warps: (level.warps ?? []).map((wp) => {
+        const spr = SPRITE_MAP[wp.spriteId];
+        const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 20, height: 26 };
+        const sc = getEffectiveScale(wp);
+        return {
+          id: wp.id,
+          spriteId: wp.spriteId,
+          x: wp.x,
+          y: wp.y,
+          w: dims.width * sc,
+          h: dims.height * sc,
+          scale: sc,
+          layer: wp.layer || 'mid',
+          zIndex: wp.zIndex ?? 0,
+          warpCode: wp.warpCode || 'A',
+          targetWarpId: wp.targetWarpId,
+          label: wp.label,
+        };
+      }),
+      activeCheckpoint: null,
+      warpCooldown: 0,
       puzzles: (level.puzzles ?? []).map((pz) => {
         const spr = SPRITE_MAP[pz.spriteId];
         const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 18, height: 18 };
@@ -934,6 +1219,61 @@ export function PlatformerCanvas({
       terrainTypeMap,
       swayImpulses: {},
       keysCount: 0,
+      keyInventory: { gold: 0, ruby: 0, emerald: 0 },
+      activeChannels: { A: false, B: false, C: false, D: false },
+      switches: (level.switches ?? []).map((sw) => {
+        const spr = SPRITE_MAP[sw.spriteId];
+        const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 16, height: 16 };
+        const sc = getEffectiveScale(sw);
+        return {
+          ...sw,
+          w: dims.width * sc,
+          h: dims.height * sc,
+          scale: sc,
+          layer: sw.layer || 'mid',
+          zIndex: sw.zIndex ?? 0,
+          active: false,
+          lockedDone: false,
+          wasPressed: false,
+        };
+      }),
+      doors: (level.doors ?? []).map((dr) => {
+        const spr = SPRITE_MAP[dr.spriteId];
+        const dims = spr ? getSpriteDimensions(spr.frames[0]) : { width: 18, height: 28 };
+        const sc = getEffectiveScale(dr);
+        return {
+          ...dr,
+          w: dims.width * sc,
+          h: dims.height * sc,
+          scale: sc,
+          layer: dr.layer || 'mid',
+          zIndex: dr.zIndex ?? 0,
+          open: false,
+        };
+      }),
+      triggerZones: (level.triggerZones ?? []).map((tz) => ({
+        ...tz,
+        triggered: false,
+        wasInside: false,
+      })),
+      customObjects: (level.customObjects ?? []).map((co) => {
+        const sc = getEffectiveScale(co);
+        const size = 16 * sc;
+        return {
+          ...co,
+          w: size,
+          h: size,
+          scale: sc,
+          layer: co.layer || 'mid',
+          zIndex: co.zIndex ?? 0,
+          dir: 1,
+          alive: true,
+          collected: false,
+          minX: co.minX ?? co.x - 90,
+          maxX: co.maxX ?? co.x + 90,
+          speed: co.speed ?? 68,
+        };
+      }),
       particles: [],
       leaves,
       rainDrops,
@@ -946,16 +1286,22 @@ export function PlatformerCanvas({
       mudSlowTimer: 0,
       iceSlideTimer: 0,
       time: 0,
+      elapsedRunMs: 0,
       nearbyPropId: null,
       nearbyPuzzleId: null,
       nearbyAnimalId: null,
+      nearbyWarpId: null,
+      nearbySwitchId: null,
       inWater: false,
     };
   }, [hasMissionProp, level, mainQuest?.title, restartNonce, spawnOverride]);
 
   useEffect(() => {
     if (!spawnOverride || !simRef.current) return;
-    const safeY = findSafeSurfaceY(level, spawnOverride.x + 20, simRef.current.player.h);
+    const safeY =
+      typeof spawnOverride.y === 'number'
+        ? spawnOverride.y
+        : findSafeSurfaceY(level, spawnOverride.x + 20, simRef.current.player.h);
     simRef.current.player.x = spawnOverride.x;
     simRef.current.player.y = safeY;
     simRef.current.player.vx = 0;
@@ -1508,10 +1854,95 @@ export function PlatformerCanvas({
     [onUseConsumable, spawnBurst]
   );
 
+  const teleportViaWarp = useCallback(
+    (warpId: string) => {
+      const sim = simRef.current;
+      if (!sim || pausedRef.current || sim.warpCooldown > 0) return false;
+      const src = sim.warps.find((w) => w.id === warpId);
+      if (!src) return false;
+      const dest =
+        (src.targetWarpId ? sim.warps.find((w) => w.id === src.targetWarpId) : undefined) ||
+        sim.warps.find(
+          (w) =>
+            w.id !== src.id &&
+            w.warpCode.trim().toLowerCase() === src.warpCode.trim().toLowerCase()
+        );
+      if (!dest) {
+        setDialogueBanner({
+          title: 'Warp Belum Terhubung',
+          text: `Pintu/Pipa kode "${src.warpCode}" belum memiliki pasangan tujuan!`,
+        });
+        return false;
+      }
+      sim.warpCooldown = 0.9;
+      const p = sim.player;
+      spawnBurst(p.x + p.w / 2, p.y + p.h / 2, ['#7DD3FC', '#C084FC', '#FFFFFF'], 14);
+      const destX = dest.x + dest.w / 2 - p.w / 2;
+      const destY = dest.y + dest.h - p.h;
+      p.x = destX;
+      p.y = destY;
+      p.vx = 0;
+      p.vy = 0;
+      sim.mochi.x = destX - p.facing * 48;
+      sim.mochi.y = destY + p.h - 42;
+      sim.mochi.vy = 0;
+      let tIdx = 0;
+      for (const an of sim.animals) {
+        if (an.behavior === 'tameable' && an.tamed) {
+          an.x = destX - p.facing * (54 + tIdx * 30);
+          an.y = destY + p.h - an.h;
+          an.vy = 0;
+          tIdx += 1;
+        }
+      }
+      soundFX.stageClear();
+      spawnBurst(destX + p.w / 2, destY + p.h / 2, ['#86EFAC', '#FDE047', '#C084FC'], 18);
+      setDialogueBanner({
+        title: `Teleport Warp (${dest.warpCode})`,
+        text: dest.label || `Berpindah ke pintu tujuan kode "${dest.warpCode}"!`,
+      });
+      return true;
+    },
+    [spawnBurst]
+  );
+
   const triggerInteract = useCallback(() => {
     if (pausedRef.current) return;
     const sim = simRef.current;
     if (!sim) return;
+
+    if (sim.nearbySwitchId) {
+      const sw = sim.switches.find((item) => item.id === sim.nearbySwitchId);
+      if (sw && sw.spriteId === 'logic_tuas_saklar' && !(sw.mode === 'once' && sw.lockedDone)) {
+        const nextVal = sw.mode === 'once' ? true : !sim.activeChannels[sw.channelId];
+        if (sw.mode === 'once') sw.lockedDone = true;
+        sw.active = nextVal;
+        sim.activeChannels[sw.channelId] = nextVal;
+        setActiveChannelsUi({ ...sim.activeChannels });
+        setNearbySwitchUi({
+          id: sw.id,
+          channelId: sw.channelId,
+          label: sw.label,
+          active: nextVal,
+        });
+        soundFX.switchToggle();
+        spawnBurst(
+          sw.x + sw.w / 2,
+          sw.y + sw.h / 2,
+          nextVal ? ['#86EFAC', '#FDE047', '#FFFFFF'] : ['#CBD5E1', '#FDE047'],
+          12
+        );
+        setDialogueBanner({
+          title: `Saklar Kanal ${sw.channelId} ${nextVal ? 'AKTIF' : 'NONAKTIF'}`,
+          text: sw.label || `Perangkat yang terhubung ke Kanal ${sw.channelId} merespons!`,
+        });
+        return;
+      }
+    }
+
+    if (sim.nearbyWarpId) {
+      if (teleportViaWarp(sim.nearbyWarpId)) return;
+    }
 
     if (sim.nearbyAnimalId) {
       const an = sim.animals.find((a) => a.id === sim.nearbyAnimalId);
@@ -1584,7 +2015,7 @@ export function PlatformerCanvas({
         );
       }
     }
-  }, [addScoreAndExp, level.props, onSideQuestProgress, spawnBurst, toggleMeditation]);
+  }, [addScoreAndExp, careForPet, level.props, onSideQuestProgress, spawnBurst, teleportViaWarp, toggleMeditation]);
 
   // Keyboard Listeners
   useEffect(() => {
@@ -1595,6 +2026,12 @@ export function PlatformerCanvas({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
+      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+        if (!stageClearedRef.current && !survivalOverRef.current) {
+          setManualPaused((prev) => !prev);
+        }
+        return;
+      }
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         keysRef.current.left = true;
       } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
@@ -1606,17 +2043,17 @@ export function PlatformerCanvas({
       } else if (e.key === 'e' || e.key === 'E' || e.key === 'Enter') {
         triggerInteract();
       } else if (e.key === 'f' || e.key === 'F') {
-        triggerDanceCombo();
+        if (!isPureArcade) triggerDanceCombo();
       } else if (e.key === 'c' || e.key === 'C') {
-        toggleMeditation();
+        if (!isPureArcade) toggleMeditation();
       } else if (e.key === 'm' || e.key === 'M') {
-        onOpenFastTravel();
+        if (!isPureArcade) onOpenFastTravel();
       } else if (e.key === 'q' || e.key === 'Q') {
-        onOpenQuests();
+        if (!isPureArcade) onOpenQuests();
       } else if (e.key === 'k' || e.key === 'K') {
-        onOpenSkillMap();
+        if (!isPureArcade) onOpenSkillMap();
       } else if (e.key === 'b' || e.key === 'B') {
-        onOpenWardrobe();
+        if (!isPureArcade) onOpenWardrobe();
       }
     };
 
@@ -1638,6 +2075,7 @@ export function PlatformerCanvas({
       window.removeEventListener('keyup', handleKeyUp);
     };
   }, [
+    isPureArcade,
     onOpenFastTravel,
     onOpenQuests,
     onOpenSkillMap,
@@ -1709,26 +2147,47 @@ export function PlatformerCanvas({
       const weapon = CRAFT_RECIPES.find((w) => w.id === curRpg.equippedWeapon);
 
       const respawnAllAtSpawn = () => {
-        const respawnY =
-          typeof level.spawnY === 'number'
+        const cp = sim.activeCheckpoint;
+        const baseX = cp ? cp.x : level.spawnX;
+        const respawnY = cp
+          ? cp.y
+          : typeof level.spawnY === 'number'
             ? level.spawnY
-            : findSafeSurfaceY(level, level.spawnX + 20, sim.player.h);
-        sim.player.x = level.spawnX;
+            : findSafeSurfaceY(level, baseX + 20, sim.player.h);
+        sim.player.x = baseX;
         sim.player.y = respawnY;
         sim.player.vx = 0;
         sim.player.vy = 0;
-        sim.mochi.x = level.spawnX - sim.player.facing * 50;
+        sim.mochi.x = baseX - sim.player.facing * 50;
         sim.mochi.y = respawnY + sim.player.h - 42;
         sim.mochi.vy = 0;
         let tamedIdx = 0;
         for (const an of sim.animals) {
           if (an.behavior === 'tameable' && an.tamed) {
-            an.x = level.spawnX - sim.player.facing * (56 + tamedIdx * 34);
+            an.x = baseX - sim.player.facing * (56 + tamedIdx * 34);
             an.y = respawnY + sim.player.h - an.h;
             an.vy = 0;
             tamedIdx += 1;
           }
         }
+      };
+
+      const triggerVictory = () => {
+        if (stageClearedRef.current) return;
+        stageClearedRef.current = true;
+        setStageCleared(true);
+        const finalRunMs = Math.round(sim.elapsedRunMs);
+        setElapsedRunMsUi(finalRunMs);
+        soundFX.stageClear();
+        spawnBurst(
+          sim.player.x + sim.player.w / 2,
+          sim.player.y,
+          ['#FDE047', '#FF9EB5', '#7DD3FC', '#86EFAC'],
+          24
+        );
+        setTimeout(() => {
+          onStageComplete(scoreRef.current + 100, finalRunMs);
+        }, 1350);
       };
 
       const applyPlayerDamage = (reasonTitle: string, reasonText: string, forceFall = false) => {
@@ -1740,7 +2199,7 @@ export function PlatformerCanvas({
         }
         const nextHearts = heartsRef.current - 1;
         if (nextHearts <= 0) {
-          if (level.gameMode === 'survival') {
+          if (isSurvivalMode) {
             heartsRef.current = 0;
             setHearts(0);
             survivalOverRef.current = true;
@@ -1765,6 +2224,7 @@ export function PlatformerCanvas({
 
       if (!pausedRef.current) {
         sim.time += dt;
+        sim.elapsedRunMs += dt * 1000;
         const p = sim.player;
 
         if (level.gameMode === 'survival') {
@@ -1849,8 +2309,9 @@ export function PlatformerCanvas({
         }
 
         hudSyncAccum += dt;
-        if (hudSyncAccum >= 0.2) {
+        if (hudSyncAccum >= 0.12) {
           hudSyncAccum = 0;
+          setElapsedRunMsUi(Math.round(sim.elapsedRunMs));
           setSpeedBuffSec(Math.ceil(speedBuffRef.current));
           setShieldBuffSec(Math.ceil(shieldBuffRef.current));
           setMudSlowUi(sim.mudSlowTimer > 0);
@@ -1924,6 +2385,7 @@ export function PlatformerCanvas({
         const trophySpeedMult = curRpg.bossTrophies?.includes('permata_gurun') ? 1.15 : 1;
         let speed =
           265 *
+          (levelRules.speedMultiplier ?? 1) *
           weather.speedMult *
           season.speedMult *
           (1 + adat.speedBonus) *
@@ -1955,16 +2417,21 @@ export function PlatformerCanvas({
           if (Math.abs(p.vx) < 8) p.vx = 0;
         }
 
-        // Coyote, Double Jump & Sakura Glide (with cooldowns!)
+        // Coyote, Double Jump & Sakura Glide (respects LevelRulesConfig!)
+        const allowDblJump = hasDoubleJump && (levelRules.allowDoubleJump ?? true);
+        const allowGlideRule = hasGlide && (levelRules.allowGlide ?? true);
+        const gravScale = levelRules.gravityScale ?? 1;
+        const jumpMult = levelRules.jumpMultiplier ?? 1;
+
         if (p.onGround) {
           p.coyote = 0.12;
-          p.airJumpsLeft = hasDoubleJump ? 1 : 0;
+          p.airJumpsLeft = allowDblJump ? 1 : 0;
           glideTimerRef.current = 0;
         } else {
           p.coyote = Math.max(0, p.coyote - dt);
         }
 
-        const jumpPower = sim.mudSlowTimer > 0 ? -430 : -620;
+        const jumpPower = (sim.mudSlowTimer > 0 ? -430 : -620) * jumpMult;
         if (keysRef.current.jumpPressed) {
           if (p.coyote > 0) {
             p.vy = jumpPower;
@@ -1972,9 +2439,13 @@ export function PlatformerCanvas({
             p.coyote = 0;
             soundFX.jump();
             spawnBurst(p.x + p.w / 2, p.y + p.h, ['#FFFFFF', '#DDF2FD'], 5);
-          } else if (p.airJumpsLeft > 0 && (skillCooldownsRef.current.double_jump ?? 0) <= 0) {
+          } else if (
+            allowDblJump &&
+            p.airJumpsLeft > 0 &&
+            (skillCooldownsRef.current.double_jump ?? 0) <= 0
+          ) {
             p.airJumpsLeft -= 1;
-            p.vy = -575;
+            p.vy = -575 * jumpMult;
             skillCooldownsRef.current.double_jump =
               SKILL_NODES.find((s) => s.id === 'double_jump')?.cooldownSec ?? 1.5;
             soundFX.jump();
@@ -1984,11 +2455,11 @@ export function PlatformerCanvas({
         keysRef.current.jumpPressed = false;
 
         if (!keysRef.current.jump && p.vy < -240) {
-          p.vy += 1200 * dt;
+          p.vy += 1200 * gravScale * dt;
         }
 
         const canGlide =
-          hasGlide &&
+          allowGlideRule &&
           keysRef.current.jump &&
           p.vy > 70 &&
           (skillCooldownsRef.current.sakura_glide ?? 0) <= 0;
@@ -2018,7 +2489,7 @@ export function PlatformerCanvas({
             skillCooldownsRef.current.sakura_glide =
               SKILL_NODES.find((s) => s.id === 'sakura_glide')?.cooldownSec ?? 3;
           }
-          p.vy = Math.min(820, p.vy + 1550 * dt);
+          p.vy = Math.min(820, p.vy + 1550 * gravScale * dt);
         }
 
         // Climbable Vines + Brush-Sway reactivity on living foliage!
@@ -2042,7 +2513,7 @@ export function PlatformerCanvas({
               if (keysRef.current.jump) {
                 p.vy = -195;
                 p.onGround = false;
-                p.airJumpsLeft = hasDoubleJump ? 1 : 0;
+                p.airJumpsLeft = allowDblJump ? 1 : 0;
                 sim.swayImpulses[prop.id] = Math.sin(sim.time * 9) * 0.12;
               } else if (p.vy > 85) {
                 p.vy = 85;
@@ -2081,6 +2552,7 @@ export function PlatformerCanvas({
         }
 
         for (const b of sim.blocks) {
+          if (b.broken || b.oneWay) continue;
           if (
             p.x < b.x + b.w &&
             p.x + p.w > b.x &&
@@ -2092,6 +2564,63 @@ export function PlatformerCanvas({
           }
         }
 
+        // Custom Pixel Art solid_block horizontal collision
+        for (const co of sim.customObjects) {
+          const cDef = customSpriteMapRef.current[co.customSpriteId];
+          if (!cDef || cDef.role !== 'solid_block') continue;
+          if (
+            p.x < co.x + co.w &&
+            p.x + p.w > co.x &&
+            p.y < co.y + co.h &&
+            p.y + p.h > co.y
+          ) {
+            if (p.vx > 0) p.x = co.x - p.w;
+            else if (p.vx < 0) p.x = co.x + co.w;
+          }
+        }
+
+        // Logic Doors horizontal collision + Switch/Key unlock
+        for (const dr of sim.doors) {
+          if (dr.openBy === 'switch' && dr.channelId) {
+            const shouldOpen = Boolean(sim.activeChannels[dr.channelId]);
+            if (shouldOpen && !dr.open) {
+              soundFX.doorUnlock();
+              spawnBurst(dr.x + dr.w / 2, dr.y + dr.h / 2, ['#86EFAC', '#FDE047', '#FFFFFF'], 14);
+            }
+            dr.open = shouldOpen;
+          } else if (dr.openBy === 'key' && !dr.open) {
+            const nearDoor =
+              p.x + p.w + 18 > dr.x &&
+              p.x - 18 < dr.x + dr.w &&
+              p.y < dr.y + dr.h &&
+              p.y + p.h > dr.y;
+            const reqColor = dr.keyColor || 'gold';
+            if (nearDoor && sim.keyInventory[reqColor] > 0) {
+              sim.keyInventory[reqColor] -= 1;
+              if (reqColor === 'gold') sim.keysCount = Math.max(0, sim.keysCount - 1);
+              setKeyCountsByColorUi({ ...sim.keyInventory });
+              setKeyCountUi(
+                sim.keyInventory.gold + sim.keyInventory.ruby + sim.keyInventory.emerald
+              );
+              dr.open = true;
+              soundFX.doorUnlock();
+              spawnBurst(dr.x + dr.w / 2, dr.y + dr.h / 2, ['#FDE047', '#FFFFFF', '#86EFAC'], 18);
+              const colorLabel =
+                reqColor === 'ruby' ? 'Merah' : reqColor === 'emerald' ? 'Hijau' : 'Emas';
+              setDialogueBanner({
+                title: 'Pintu Terkunci Terbuka!',
+                text: `${dr.label || 'Pintu'} dibuka dengan Kunci ${colorLabel}!`,
+              });
+            }
+          }
+          if (dr.open) continue;
+          if (p.x < dr.x + dr.w && p.x + p.w > dr.x && p.y < dr.y + dr.h && p.y + p.h > dr.y) {
+            if (p.vx > 0) p.x = dr.x - p.w;
+            else if (p.vx < 0) p.x = dr.x + dr.w;
+            else p.x = dr.x - p.w;
+          }
+        }
+
         // Closed Gates horizontal collision + auto-unlock if player carries Golden Key!
         for (const gt of sim.gates) {
           if (gt.open) continue;
@@ -2100,11 +2629,15 @@ export function PlatformerCanvas({
             p.x - 18 < gt.x + gt.w &&
             p.y < gt.y + gt.h &&
             p.y + p.h > gt.y;
-          if (nearGate && sim.keysCount > 0) {
-            sim.keysCount -= 1;
-            setKeyCountUi(sim.keysCount);
+          if (nearGate && sim.keyInventory.gold > 0) {
+            sim.keyInventory.gold -= 1;
+            sim.keysCount = Math.max(0, sim.keysCount - 1);
+            setKeyCountsByColorUi({ ...sim.keyInventory });
+            setKeyCountUi(
+              sim.keyInventory.gold + sim.keyInventory.ruby + sim.keyInventory.emerald
+            );
             gt.open = true;
-            soundFX.stageClear();
+            soundFX.doorUnlock();
             spawnBurst(gt.x + gt.w / 2, gt.y + gt.h / 2, ['#FDE047', '#FFFFFF', '#86EFAC'], 18);
             setDialogueBanner({
               title: 'Gerbang Terbuka!',
@@ -2172,23 +2705,62 @@ export function PlatformerCanvas({
         }
 
         for (const b of sim.blocks) {
+          if (b.broken) {
+            if (b.crumble && b.respawnTimer > 0) {
+              b.respawnTimer -= dt;
+              if (b.respawnTimer <= 0) {
+                b.broken = false;
+                b.crumbleTimer = 0;
+                b.respawnTimer = 0;
+                spawnBurst(b.x + b.w / 2, b.y + b.h / 2, ['#FDBA74', '#FFFFFF'], 8);
+              }
+            }
+            continue;
+          }
+          if (b.crumble && b.crumbleTimer > 0) {
+            b.crumbleTimer -= dt;
+            if (b.crumbleTimer <= 0) {
+              b.broken = true;
+              b.crumbleTimer = 0;
+              b.respawnTimer = 2.8;
+              soundFX.bump();
+              spawnBurst(b.x + b.w / 2, b.y + b.h / 2, ['#C6996E', '#FDE68A', '#FFFFFF'], 12);
+              continue;
+            }
+          }
           if (
             p.x + 4 < b.x + b.w &&
             p.x + p.w - 4 > b.x &&
             p.y < b.y + b.h &&
             p.y + p.h > b.y
           ) {
-            if (p.vy > 0 && prevBottom <= b.y + 14) {
+            if (p.vy >= 0 && prevBottom <= b.y + 14) {
               p.y = b.y - p.h;
-              if (b.spriteId === 'platform_pegas') {
-                p.vy = -790;
+              if (
+                b.spriteId === 'platform_pegas' ||
+                b.spriteId === 'platform_pegas_super' ||
+                (b.bouncePower ?? 0) > 0
+              ) {
+                const power =
+                  b.bouncePower ?? (b.spriteId === 'platform_pegas_super' ? 920 : 790);
+                p.vy = -power;
                 p.onGround = false;
                 b.bumpY = 6;
                 soundFX.jump();
-                spawnBurst(b.x + b.w / 2, b.y, ['#FF9EB5', '#FDE047', '#FFFFFF'], 14);
+                spawnBurst(
+                  b.x + b.w / 2,
+                  b.y,
+                  b.spriteId === 'platform_pegas_super'
+                    ? ['#FDE047', '#38BDF8', '#FF6B8B', '#FFFFFF']
+                    : ['#FF9EB5', '#FDE047', '#FFFFFF'],
+                  14
+                );
               } else {
                 p.vy = 0;
                 p.onGround = true;
+                if (b.crumble && b.crumbleTimer === 0) {
+                  b.crumbleTimer = 0.55;
+                }
                 if (b.spriteId === 'platform_es_licin') {
                   sim.iceSlideTimer = 0.22;
                   if (Math.abs(p.vx) > 30 && Math.random() < 0.28) {
@@ -2226,11 +2798,27 @@ export function PlatformerCanvas({
                   });
                 }
               }
-            } else if (p.vy < 0 && p.y >= b.y + b.h - 16) {
+            } else if (!b.oneWay && p.vy < 0 && p.y >= b.y + b.h - 16) {
               p.y = b.y + b.h;
               p.vy = 60;
               b.bumpY = -10;
-              if (b.spriteId === 'tile_blok_tanya' && !b.used) {
+              if (b.breakable) {
+                b.broken = true;
+                soundFX.stomp();
+                addScoreAndExp(15, 5);
+                spawnBurst(
+                  b.x + b.w / 2,
+                  b.y + b.h / 2,
+                  ['#FB923C', '#FDE047', '#FDBA74', '#FFFFFF'],
+                  16
+                );
+              } else if (b.spriteId === 'tile_blok_koin_multi' && !b.used) {
+                b.hitsRemaining = Math.max(0, b.hitsRemaining - 1);
+                if (b.hitsRemaining <= 0) b.used = true;
+                soundFX.coin();
+                addScoreAndExp(25, 10);
+                spawnBurst(b.x + b.w / 2, b.y, ['#FDE047', '#F59E0B', '#FFFFFF'], 10);
+              } else if (b.spriteId === 'tile_blok_tanya' && !b.used) {
                 b.used = true;
                 soundFX.coin();
                 addScoreAndExp(30, 15);
@@ -2255,6 +2843,27 @@ export function PlatformerCanvas({
             b.bumpY = Math.min(0, b.bumpY + 60 * dt);
           } else if (b.bumpY > 0) {
             b.bumpY = Math.max(0, b.bumpY - 40 * dt);
+          }
+        }
+
+        // Custom Pixel Art blocks (solid_block & one_way) vertical collision
+        for (const co of sim.customObjects) {
+          const cDef = customSpriteMapRef.current[co.customSpriteId];
+          if (!cDef || (cDef.role !== 'solid_block' && cDef.role !== 'one_way')) continue;
+          if (
+            p.x + 4 < co.x + co.w &&
+            p.x + p.w - 4 > co.x &&
+            p.y < co.y + co.h &&
+            p.y + p.h > co.y
+          ) {
+            if (p.vy >= 0 && prevBottom <= co.y + 14) {
+              p.y = co.y - p.h;
+              p.vy = 0;
+              p.onGround = true;
+            } else if (cDef.role === 'solid_block' && p.vy < 0 && p.y >= co.y + co.h - 16) {
+              p.y = co.y + co.h;
+              p.vy = 40;
+            }
           }
         }
 
@@ -2288,21 +2897,24 @@ export function PlatformerCanvas({
           }
         }
 
-        // Moving Platforms update + smooth player carry
+        // Moving Platforms update + channel gating + smooth player carry
         for (const mp of sim.movingPlatforms) {
           const oldX = mp.x;
           const oldY = mp.y;
-          const totalDist = Math.max(1, Math.hypot(mp.endX - mp.startX, mp.endY - mp.startY));
-          mp.progress += (mp.speed * dt * mp.dir) / totalDist;
-          if (mp.progress >= 1) {
-            mp.progress = 1;
-            mp.dir = -1;
-          } else if (mp.progress <= 0) {
-            mp.progress = 0;
-            mp.dir = 1;
+          const channelActive = !mp.channelId || Boolean(sim.activeChannels[mp.channelId]);
+          if (channelActive) {
+            const totalDist = Math.max(1, Math.hypot(mp.endX - mp.startX, mp.endY - mp.startY));
+            mp.progress += (mp.speed * dt * mp.dir) / totalDist;
+            if (mp.progress >= 1) {
+              mp.progress = 1;
+              mp.dir = -1;
+            } else if (mp.progress <= 0) {
+              mp.progress = 0;
+              mp.dir = 1;
+            }
+            mp.x = mp.startX + (mp.endX - mp.startX) * mp.progress;
+            mp.y = mp.startY + (mp.endY - mp.startY) * mp.progress;
           }
-          mp.x = mp.startX + (mp.endX - mp.startX) * mp.progress;
-          mp.y = mp.startY + (mp.endY - mp.startY) * mp.progress;
           const dx = mp.x - oldX;
           if (
             p.vy >= 0 &&
@@ -2454,18 +3066,63 @@ export function PlatformerCanvas({
                 text: `${c.bonusText || c.trophyId} tersimpan di Tas Koleksimu!`,
               });
             } else {
-              if (c.isKey) {
-                sim.keysCount += 1;
+              if (c.isKey || c.keyColor) {
+                const col = c.keyColor || 'gold';
+                sim.keyInventory[col] += 1;
+                sim.keysCount =
+                  sim.keyInventory.gold + sim.keyInventory.ruby + sim.keyInventory.emerald;
+                setKeyCountsByColorUi({ ...sim.keyInventory });
                 setKeyCountUi(sim.keysCount);
+                const keyName =
+                  col === 'ruby' ? 'Kunci Merah' : col === 'emerald' ? 'Kunci Hijau' : 'Kunci Emas';
                 setDialogueBanner({
-                  title: 'Kunci Emas Didapat!',
-                  text: 'Dekati Gerbang Terkunci untuk membukanya secara otomatis!',
+                  title: `${keyName} Didapat!`,
+                  text: 'Dekati Pintu Terkunci yang cocok untuk membukanya otomatis!',
                 });
               }
               if (c.consumableId) onCollectConsumable(c.consumableId, 1);
               if (c.questTag) onSideQuestProgress('collect', c.questTag);
               soundFX.coin();
               spawnBurst(c.x + c.w / 2, c.y + c.h / 2, ['#FDE047', '#FF9EB5', '#86EFAC'], 8);
+            }
+          }
+        }
+
+        // Custom Pixel Art Collectibles & Enemies update
+        for (const co of sim.customObjects) {
+          const cDef = customSpriteMapRef.current[co.customSpriteId];
+          if (!cDef) continue;
+          if (cDef.role === 'collectible' && !co.collected) {
+            if (p.x < co.x + co.w && p.x + p.w > co.x && p.y < co.y + co.h && p.y + p.h > co.y) {
+              co.collected = true;
+              addScoreAndExp(co.points ?? 25, 10);
+              soundFX.coin();
+              spawnBurst(co.x + co.w / 2, co.y + co.h / 2, ['#FDE047', '#FF9EB5', '#7DD3FC'], 10);
+            }
+          } else if (cDef.role === 'enemy' && co.alive) {
+            co.x += co.dir * co.speed * dt;
+            if (co.x <= co.minX) {
+              co.x = co.minX;
+              co.dir = 1;
+            } else if (co.x >= co.maxX) {
+              co.x = co.maxX;
+              co.dir = -1;
+            }
+            if (p.x < co.x + co.w && p.x + p.w > co.x && p.y < co.y + co.h && p.y + p.h > co.y) {
+              if (p.vy > 0 && prevBottom <= co.y + co.h * 0.58) {
+                co.alive = false;
+                sim.enemiesDefeated += 1;
+                p.vy = -440;
+                addScoreAndExp(co.points ?? 45, 18);
+                soundFX.stomp();
+                spawnBurst(co.x + co.w / 2, co.y + co.h / 2, ['#D8B4FE', '#FDE047', '#FFFFFF'], 12);
+              } else if (p.invuln <= 0 && shieldBuffRef.current <= 0 && p.danceTimer <= 0) {
+                p.vx = p.x < co.x ? -220 : 220;
+                applyPlayerDamage(
+                  `Awas ${cDef.name}!`,
+                  `Lompat dan injak dari atas untuk mengalahkan ${cDef.name}!`
+                );
+              }
             }
           }
         }
@@ -2777,6 +3434,122 @@ export function PlatformerCanvas({
           setNearbyAnimal(closestAnimal);
         }
 
+        // Logic Switches (Levers + Pressure Plates) & Trigger Zones
+        let closestSwitch: (typeof sim.switches)[number] | null = null;
+        let closestSwDist = 74;
+        for (const sw of sim.switches) {
+          if (sw.spriteId === 'logic_pelat_tekan') {
+            const playerPressed =
+              p.x + p.w - 4 > sw.x &&
+              p.x + 4 < sw.x + sw.w &&
+              p.y + p.h >= sw.y &&
+              p.y < sw.y + sw.h + 4;
+            const enemyPressed = sim.enemies.some(
+              (e) =>
+                e.alive &&
+                e.x + e.w > sw.x &&
+                e.x < sw.x + sw.w &&
+                e.y + e.h >= sw.y &&
+                e.y < sw.y + sw.h + 4
+            );
+            const isPressedNow = playerPressed || enemyPressed;
+            if (sw.mode === 'hold') {
+              if (isPressedNow !== sw.active) {
+                sw.active = isPressedNow;
+                sim.activeChannels[sw.channelId] = isPressedNow;
+                setActiveChannelsUi({ ...sim.activeChannels });
+                if (isPressedNow) soundFX.switchToggle();
+              }
+            } else if (sw.mode === 'once') {
+              if (isPressedNow && !sw.lockedDone) {
+                sw.lockedDone = true;
+                sw.active = true;
+                sim.activeChannels[sw.channelId] = true;
+                setActiveChannelsUi({ ...sim.activeChannels });
+                soundFX.switchToggle();
+                spawnBurst(sw.x + sw.w / 2, sw.y, ['#86EFAC', '#FDE047', '#FFFFFF'], 12);
+                setDialogueBanner({
+                  title: `Pelat Tekan Kanal ${sw.channelId} Aktif!`,
+                  text: sw.label || `Jalur Kanal ${sw.channelId} terbuka permanen!`,
+                });
+              }
+            } else if (sw.mode === 'toggle') {
+              if (isPressedNow && !sw.wasPressed) {
+                const nextVal = !sim.activeChannels[sw.channelId];
+                sw.active = nextVal;
+                sim.activeChannels[sw.channelId] = nextVal;
+                setActiveChannelsUi({ ...sim.activeChannels });
+                soundFX.switchToggle();
+                spawnBurst(sw.x + sw.w / 2, sw.y, ['#86EFAC', '#FDE047'], 10);
+              }
+            }
+            sw.wasPressed = isPressedNow;
+          } else {
+            sw.active = Boolean(sim.activeChannels[sw.channelId]);
+            const distSw = Math.hypot(
+              p.x + p.w / 2 - (sw.x + sw.w / 2),
+              p.y + p.h / 2 - (sw.y + sw.h / 2)
+            );
+            if (distSw < closestSwDist) {
+              closestSwDist = distSw;
+              closestSwitch = sw;
+            }
+          }
+        }
+        if ((closestSwitch?.id || null) !== sim.nearbySwitchId) {
+          sim.nearbySwitchId = closestSwitch?.id || null;
+          setNearbySwitchUi(
+            closestSwitch
+              ? {
+                  id: closestSwitch.id,
+                  channelId: closestSwitch.channelId,
+                  label: closestSwitch.label,
+                  active: Boolean(sim.activeChannels[closestSwitch.channelId]),
+                }
+              : null
+          );
+        }
+
+        // Trigger Zones (Dialog, Weather Shift, Camera Focus)
+        for (const tz of sim.triggerZones) {
+          const inside =
+            p.x + p.w > tz.x &&
+            p.x < tz.x + tz.width &&
+            p.y + p.h > tz.y &&
+            p.y < tz.y + tz.height;
+          if (inside && !tz.wasInside && !(tz.triggerOnce && tz.triggered)) {
+            tz.triggered = true;
+            soundFX.interact();
+            if (tz.actionType === 'dialog') {
+              setDialogueBanner({
+                title: tz.title || 'Zona Pemicu',
+                text: tz.message || 'Kamu memasuki area baru!',
+              });
+            } else if (tz.actionType === 'weather_shift') {
+              const targetW = tz.targetWeather || 'bayu';
+              weatherRef.current = targetW;
+              setWeatherId(targetW);
+              const wInfo = WEATHER_DATA[targetW];
+              setDialogueBanner({
+                title: tz.title || `Cuaca Berubah: ${wInfo.name}`,
+                text: tz.message || wInfo.effectText,
+              });
+            } else if (tz.actionType === 'camera_focus') {
+              cameraFocusOverrideRef.current = {
+                x: (tz.focusX ?? tz.x) - VIEWPORT_W / 2,
+                timer: 2.0,
+              };
+              if (tz.title || tz.message) {
+                setDialogueBanner({
+                  title: tz.title || 'Fokus Kamera',
+                  text: tz.message || 'Perhatikan lokasi tujuan di depan!',
+                });
+              }
+            }
+          }
+          tz.wasInside = inside;
+        }
+
         // Floor switches & Environmental Hazards (Ranjau, Lumpur Lambat, Lava, Api, Duri)
         for (const pz of sim.puzzles) {
           if (pz.spriteId === 'puzzle_saklar' && !pz.solved) {
@@ -2807,10 +3580,30 @@ export function PlatformerCanvas({
         }
 
         for (const hz of sim.hazards) {
+          if (hz.channelId) {
+            hz.disabled = Boolean(sim.activeChannels[hz.channelId]);
+          }
           if (hz.disabled) continue;
 
-          // Dynamic obstacle motion & state
-          if (hz.spriteId === 'hazard_bola_api') {
+          // Dynamic obstacle motion & state (supports custom HazardMotionPattern!)
+          const pat = hz.motionPattern || 'static';
+          const rng = hz.motionRange ?? 72;
+          const spd = hz.motionSpeed ?? 2;
+          if (pat === 'vertical_bounce') {
+            hz.y = hz.baseY - Math.abs(Math.sin(sim.time * spd + hz.phase)) * rng;
+            hz.active = true;
+          } else if (pat === 'horizontal_patrol') {
+            hz.x = hz.baseX + Math.sin(sim.time * spd + hz.phase) * rng;
+            hz.active = true;
+          } else if (pat === 'circular_orbit') {
+            const ang = sim.time * spd + hz.phase;
+            hz.x = hz.baseX + Math.cos(ang) * rng * 0.7;
+            hz.y = hz.baseY + Math.sin(ang) * rng * 0.7;
+            hz.active = true;
+          } else if (pat === 'blink_cycle') {
+            hz.active = ((sim.time * (spd * 0.5) + hz.phase) % 3.2) < 1.85;
+            if (!hz.active) continue;
+          } else if (hz.spriteId === 'hazard_bola_api') {
             hz.y = hz.baseY - Math.abs(Math.sin(sim.time * 2.5 + hz.phase)) * 84;
             if (Math.random() < 0.16) {
               sim.particles.push({
@@ -3074,21 +3867,81 @@ export function PlatformerCanvas({
           setNearbyPuzzle(closestPuzzle);
         }
 
-        // Goal Flag (disabled in open-world Survival mode)
-        if (
-          level.gameMode !== 'survival' &&
+        // Checkpoints activation
+        for (const cp of sim.checkpoints) {
+          if (cp.activated) continue;
+          if (
+            p.x + p.w > cp.x &&
+            p.x < cp.x + cp.w &&
+            p.y + p.h > cp.y &&
+            p.y < cp.y + cp.h
+          ) {
+            cp.activated = true;
+            sim.activeCheckpoint = {
+              id: cp.id,
+              x: cp.x,
+              y: cp.y + cp.h - p.h,
+              label: cp.label,
+            };
+            setCheckpointActiveUi(cp.label || 'Pos Checkpoint Aktif');
+            soundFX.correct();
+            spawnBurst(cp.x + cp.w / 2, cp.y + cp.h / 2, ['#FDE047', '#86EFAC', '#FFFFFF'], 16);
+            setDialogueBanner({
+              title: cp.label ? `Checkpoint: ${cp.label}` : 'Bendera Checkpoint Aktif!',
+              text: `Titik respawn disimpan di sini untuk ${kiraName} dan ${mochiName}.`,
+            });
+          }
+        }
+
+        // Warp Gates & Pipes detection
+        if (sim.warpCooldown > 0) sim.warpCooldown = Math.max(0, sim.warpCooldown - dt);
+        let touchingWarp: (typeof sim.warps)[number] | null = null;
+        for (const wp of sim.warps) {
+          if (
+            p.x + p.w > wp.x - 6 &&
+            p.x < wp.x + wp.w + 6 &&
+            p.y + p.h > wp.y &&
+            p.y < wp.y + wp.h
+          ) {
+            touchingWarp = wp;
+            break;
+          }
+        }
+        if ((touchingWarp?.id || null) !== sim.nearbyWarpId) {
+          sim.nearbyWarpId = touchingWarp?.id || null;
+          setNearbyWarpUi(
+            touchingWarp
+              ? { id: touchingWarp.id, label: touchingWarp.label, warpCode: touchingWarp.warpCode }
+              : null
+          );
+        }
+
+        // Win Conditions Evaluation
+        const starItems = sim.collectibles.filter((c) => c.spriteId === 'item_bintang_siber');
+        const starPool = starItems.length > 0 ? starItems : sim.collectibles;
+        const collectedStarCount = starPool.filter((c) => c.collected).length;
+        const defeatedBossCount = sim.bosses.filter((b) => !b.alive).length;
+        if (hudSyncAccum === 0) {
+          setStarProgressUi({ collected: collectedStarCount, total: starPool.length });
+          setBossProgressUi({ defeated: defeatedBossCount, total: sim.bosses.length });
+        }
+
+        if (winCondition === 'collect_all_stars' && starPool.length > 0 && collectedStarCount >= starPool.length) {
+          triggerVictory();
+        } else if (
+          winCondition === 'defeat_all_bosses' &&
+          sim.bosses.length > 0 &&
+          defeatedBossCount >= sim.bosses.length
+        ) {
+          triggerVictory();
+        } else if (
+          winCondition === 'reach_flag' &&
           p.x + p.w >= level.goalX &&
           p.x <= level.goalX + 48 &&
           !stageClearedRef.current
         ) {
           if (missionDoneRef.current || !level.props.some((pr) => pr.isMissionTrigger)) {
-            stageClearedRef.current = true;
-            setStageCleared(true);
-            soundFX.stageClear();
-            spawnBurst(level.goalX + 20, GROUND_Y - 70, ['#FDE047', '#FF9EB5', '#7DD3FC', '#86EFAC'], 22);
-            setTimeout(() => {
-              onStageComplete(scoreRef.current + 100);
-            }, 1350);
+            triggerVictory();
           } else {
             p.x = level.goalX - p.w - 8;
             setDialogueBanner({
@@ -3108,8 +3961,20 @@ export function PlatformerCanvas({
           if (pt.life <= 0) sim.particles.splice(i, 1);
         }
 
-        // Camera (centers main character when followCamera is ON; stays fixed when OFF)
-        if (followCameraRef.current) {
+        // Camera (centers main character when followCamera is ON; supports temporary Trigger Zone camera_focus)
+        if (cameraFocusOverrideRef.current && cameraFocusOverrideRef.current.timer > 0) {
+          cameraFocusOverrideRef.current.timer -= dt;
+          const focusX = cameraFocusOverrideRef.current.x;
+          const clampedFocusX = level.unlimitedSpace
+            ? focusX
+            : level.unlimitedWorld
+              ? Math.max(0, focusX)
+              : Math.max(0, Math.min(Math.max(0, level.worldWidth - VIEWPORT_W), focusX));
+          sim.cameraX += (clampedFocusX - sim.cameraX) * Math.min(1, dt * 4.5);
+          if (cameraFocusOverrideRef.current.timer <= 0) {
+            cameraFocusOverrideRef.current = null;
+          }
+        } else if (followCameraRef.current) {
           const idealCamX = p.x + p.w / 2 - VIEWPORT_W / 2;
           const targetCamX = level.unlimitedSpace
             ? idealCamX
@@ -3342,10 +4207,10 @@ export function PlatformerCanvas({
                 ctx.globalAlpha = 0.25;
                 drawSprite(ctx, hz.spriteId, 0, hz.x, hz.y + 4, false, hz.scale);
                 ctx.restore();
-              } else if (hz.spriteId === 'hazard_laser_siber') {
+              } else if (hz.spriteId === 'hazard_laser_siber' || hz.motionPattern === 'blink_cycle') {
                 if (!hz.active) {
                   ctx.save();
-                  ctx.globalAlpha = 0.55;
+                  ctx.globalAlpha = 0.3;
                   drawSprite(ctx, hz.spriteId, 1, hz.x, hz.y, false, hz.scale);
                   ctx.restore();
                 } else {
@@ -3353,6 +4218,50 @@ export function PlatformerCanvas({
                 }
               } else {
                 drawSprite(ctx, hz.spriteId, Math.floor(sim.time * 5), hz.x, hz.y, false, hz.scale);
+              }
+            },
+          });
+        }
+
+        for (const cp of sim.checkpoints) {
+          const ord = order++;
+          if (cp.layer !== targetLayer) continue;
+          items.push({
+            zIndex: cp.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              if (cp.activated) {
+                const aura = 26 + Math.sin(sim.time * 5) * 3;
+                ctx.fillStyle = 'rgba(134, 239, 172, 0.34)';
+                ctx.beginPath();
+                ctx.arc(cp.x + cp.w / 2, cp.y + cp.h / 2, aura, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              drawSprite(ctx, cp.spriteId, cp.activated ? 1 : 0, cp.x, cp.y, false, cp.scale);
+            },
+          });
+        }
+
+        for (const wp of sim.warps) {
+          const ord = order++;
+          if (wp.layer !== targetLayer) continue;
+          items.push({
+            zIndex: wp.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              drawSprite(ctx, wp.spriteId, Math.floor(sim.time * 4), wp.x, wp.y, false, wp.scale);
+              if (sim.nearbyWarpId === wp.id) {
+                const bx = Math.round(wp.x + wp.w / 2 - 22);
+                const by = Math.round(wp.y - 24 + Math.sin(sim.time * 5) * 3);
+                ctx.fillStyle = '#EDE9FE';
+                ctx.fillRect(bx, by, 44, 18);
+                ctx.strokeStyle = '#3B2F4A';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(bx, by, 44, 18);
+                ctx.fillStyle = '#3B2F4A';
+                ctx.font = 'bold 10px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(`E:${wp.warpCode}`, bx + 22, by + 13);
               }
             },
           });
@@ -3388,6 +4297,65 @@ export function PlatformerCanvas({
           });
         }
 
+        for (const sw of sim.switches) {
+          const ord = order++;
+          if (sw.layer !== targetLayer) continue;
+          items.push({
+            zIndex: sw.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              drawSprite(ctx, sw.spriteId, sw.active ? 1 : 0, sw.x, sw.y, false, sw.scale);
+              ctx.fillStyle = sw.active ? '#16A34A' : '#3B2F4A';
+              ctx.fillRect(Math.round(sw.x + sw.w / 2 - 9), Math.round(sw.y - 16), 18, 13);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = 'bold 9px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(sw.channelId, Math.round(sw.x + sw.w / 2), Math.round(sw.y - 6));
+            },
+          });
+        }
+
+        for (const dr of sim.doors) {
+          const ord = order++;
+          if (dr.layer !== targetLayer) continue;
+          items.push({
+            zIndex: dr.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              if (dr.open) {
+                ctx.save();
+                ctx.globalAlpha = 0.25;
+                drawSprite(ctx, dr.spriteId, 1, dr.x, dr.y, false, dr.scale);
+                ctx.restore();
+              } else {
+                drawSprite(ctx, dr.spriteId, 0, dr.x, dr.y, false, dr.scale);
+                const badgeColor =
+                  dr.openBy === 'switch'
+                    ? '#0EA5E9'
+                    : dr.keyColor === 'ruby'
+                      ? '#EF4444'
+                      : dr.keyColor === 'emerald'
+                        ? '#10B981'
+                        : '#F59E0B';
+                const tag =
+                  dr.openBy === 'switch'
+                    ? `CH:${dr.channelId || 'A'}`
+                    : dr.keyColor === 'ruby'
+                      ? 'KUNCI M'
+                      : dr.keyColor === 'emerald'
+                        ? 'KUNCI H'
+                        : 'KUNCI E';
+                ctx.fillStyle = badgeColor;
+                ctx.fillRect(Math.round(dr.x + dr.w / 2 - 20), Math.round(dr.y - 16), 40, 13);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = 'bold 8px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(tag, Math.round(dr.x + dr.w / 2), Math.round(dr.y - 7));
+              }
+            },
+          });
+        }
+
         for (const gt of sim.gates) {
           const ord = order++;
           if (gt.layer !== targetLayer) continue;
@@ -3409,23 +4377,36 @@ export function PlatformerCanvas({
 
         for (const b of sim.blocks) {
           const ord = order++;
-          if (b.layer !== targetLayer) continue;
+          if (b.broken || b.layer !== targetLayer) continue;
           items.push({
             zIndex: b.zIndex,
             baseOrder: ord,
             draw: () => {
               const spriteKey = b.used ? 'tile_blok_bata' : b.spriteId;
               const frame =
-                b.spriteId === 'platform_pegas'
+                b.spriteId === 'platform_pegas' || b.spriteId === 'platform_pegas_super'
                   ? b.bumpY > 0
                     ? 1
                     : 0
                   : Math.floor(sim.time * 4);
-              drawLivingSprite(ctx, spriteKey, frame, b.x, b.y + b.bumpY, {
+              const shakeX = b.crumble && b.crumbleTimer > 0 ? Math.sin(sim.time * 48) * 3 : 0;
+              drawLivingSprite(ctx, spriteKey, frame, b.x + shakeX, b.y + b.bumpY, {
                 scale: b.scale,
                 seasonId: seasonRef.current,
                 time: sim.time,
               });
+              if (b.spriteId === 'tile_blok_koin_multi' && !b.used) {
+                ctx.fillStyle = '#3B2F4A';
+                ctx.fillRect(Math.round(b.x + b.w - 15), Math.round(b.y + b.bumpY + 2), 13, 13);
+                ctx.fillStyle = '#FDE047';
+                ctx.font = 'bold 10px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                  `${b.hitsRemaining}`,
+                  Math.round(b.x + b.w - 8.5),
+                  Math.round(b.y + b.bumpY + 12)
+                );
+              }
             },
           });
         }
@@ -3526,6 +4507,30 @@ export function PlatformerCanvas({
           });
         }
 
+        for (const co of sim.customObjects) {
+          const ord = order++;
+          if (co.layer !== targetLayer || co.collected || !co.alive) continue;
+          const cDef = customSpriteMapRef.current[co.customSpriteId];
+          if (!cDef) continue;
+          items.push({
+            zIndex: co.zIndex,
+            baseOrder: ord,
+            draw: () => {
+              const bob = cDef.role === 'collectible' ? Math.sin(sim.time * 4 + co.x * 0.02) * 3 : 0;
+              const canvasImg = renderCustomSpriteToCanvas(cDef, Math.floor(sim.time * 4), co.scale);
+              ctx.save();
+              if (cDef.role === 'enemy' && co.dir < 0) {
+                ctx.translate(Math.round(co.x + canvasImg.width), Math.round(co.y + bob));
+                ctx.scale(-1, 1);
+                ctx.drawImage(canvasImg, 0, 0);
+              } else {
+                ctx.drawImage(canvasImg, Math.round(co.x), Math.round(co.y + bob));
+              }
+              ctx.restore();
+            },
+          });
+        }
+
         items.sort((a, b) => (a.zIndex !== b.zIndex ? a.zIndex - b.zIndex : a.baseOrder - b.baseOrder));
         for (const item of items) item.draw();
       };
@@ -3554,8 +4559,8 @@ export function PlatformerCanvas({
       // Midground Gameplay Layer Pass ('mid')
       renderLayerPass('mid');
 
-      // Goal Flag (shown in Mission mode only)
-      if (level.gameMode !== 'survival') {
+      // Goal Flag (shown when winCondition is 'reach_flag')
+      if (winCondition === 'reach_flag') {
         const flagBaseY = findSafeSurfaceY(level, level.goalX + 18, 34 * PIXEL_SCALE);
         drawSprite(ctx, 'item_bendera_finish', Math.floor(sim.time * 3), level.goalX, flagBaseY);
       }
@@ -3574,8 +4579,17 @@ export function PlatformerCanvas({
         ctx.fillRect(Math.round(pr.x - 2), Math.round(pr.y - 2), 3, 3);
       }
 
-      // Mochi Companion
+      // Mochi Companion (with optional Project Pet Tint aura)
       const mochiFrame = Math.abs(sim.player.vx) > 25 ? Math.floor(sim.mochi.walkTimer) % 2 : 0;
+      if (heroOverride?.petTintHex) {
+        ctx.save();
+        ctx.strokeStyle = heroOverride.petTintHex;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(sim.mochi.x + 22, sim.mochi.y + 22, 24, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       drawSprite(
         ctx,
         'char_mochi',
@@ -3585,7 +4599,7 @@ export function PlatformerCanvas({
         sim.mochi.facing < 0
       );
 
-      // Kira Player with Traditional Attire, Weapon, Meditation & Dance Pose
+      // Kira Player with Traditional Attire / Custom Project Hero, Weapon, Meditation & Dance Pose
       const p = sim.player;
       const blinkHide = p.invuln > 0 && Math.floor(p.invuln * 14) % 2 === 0;
       if (!blinkHide) {
@@ -3626,16 +4640,19 @@ export function PlatformerCanvas({
           p.facing < 0,
           {
             makeup: curRpg.equippedMakeup,
-            head: curRpg.equippedHead,
+            head: heroOverride?.head ?? curRpg.equippedHead,
             glasses: curRpg.equippedGlasses,
             bag: curRpg.equippedBag,
-            adat: curRpg.equippedAdat,
+            adat: heroOverride?.adat ?? curRpg.equippedAdat,
             weapon: curRpg.equippedWeapon,
           },
           speedBuffRef.current > 0,
           shieldBuffRef.current > 0,
           p.meditating,
-          p.danceStep
+          p.danceStep,
+          heroOverride?.outfitTintHex
+            ? { outfitColor: heroOverride.outfitTintHex, accentColor: heroOverride.outfitTintHex }
+            : undefined
         );
       }
 
@@ -3695,8 +4712,8 @@ export function PlatformerCanvas({
       ctx.fillStyle = weather.ambientOverlay;
       ctx.fillRect(0, 0, VIEWPORT_W, VIEWPORT_H);
 
-      // Icon-Only Guided Mission Direction Marker on Canvas Edge (Mission mode only)
-      if (level.gameMode !== 'survival') {
+      // Icon-Only Guided Mission Direction Marker on Canvas Edge (when winCondition is reach_flag)
+      if (winCondition === 'reach_flag') {
         const missionProp = level.props.find((pr) => pr.isMissionTrigger);
         const targetWorldX = !missionDoneRef.current && missionProp ? missionProp.x : level.goalX;
         const targetWorldY =
@@ -3747,6 +4764,73 @@ export function PlatformerCanvas({
         }
       }
 
+      // Debug Hitbox & Coordinate Overlay (Studio Quick Playtest / Pause Toggle)
+      if (showDebugOverlayRef.current) {
+        ctx.save();
+        ctx.translate(-Math.round(sim.cameraX), -Math.round(sim.cameraY));
+        ctx.lineWidth = 2;
+
+        // Trigger Zones
+        for (const tz of sim.triggerZones) {
+          ctx.strokeStyle = tz.triggered ? '#94A3B8' : '#A855F7';
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(tz.x, tz.y, tz.width, tz.height);
+          ctx.setLineDash([]);
+        }
+        // Blocks
+        ctx.strokeStyle = '#64748B';
+        for (const b of sim.blocks) {
+          if (!b.broken) ctx.strokeRect(b.x, b.y, b.w, b.h);
+        }
+        // Doors & Switches
+        for (const dr of sim.doors) {
+          ctx.strokeStyle = dr.open ? '#10B981' : '#F59E0B';
+          ctx.strokeRect(dr.x, dr.y, dr.w, dr.h);
+        }
+        for (const sw of sim.switches) {
+          ctx.strokeStyle = sw.active ? '#10B981' : '#0EA5E9';
+          ctx.strokeRect(sw.x, sw.y, sw.w, sw.h);
+        }
+        // Hazards
+        ctx.strokeStyle = '#EF4444';
+        for (const hz of sim.hazards) {
+          if (!hz.disabled) ctx.strokeRect(hz.x, hz.y, hz.w, hz.h);
+        }
+        // Enemies
+        ctx.strokeStyle = '#F97316';
+        for (const e of sim.enemies) {
+          if (e.alive) ctx.strokeRect(e.x, e.y, e.w, e.h);
+        }
+        // Player Hitbox
+        ctx.strokeStyle = '#22C55E';
+        ctx.strokeRect(sim.player.x, sim.player.y, sim.player.w, sim.player.h);
+        ctx.restore();
+
+        // Telemetry HUD Box (Bottom-Right)
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        ctx.fillRect(VIEWPORT_W - 248, 8, 240, 62);
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(VIEWPORT_W - 248, 8, 240, 62);
+        ctx.fillStyle = '#E0F2FE';
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `POS X:${Math.round(sim.player.x)} Y:${Math.round(sim.player.y)}`,
+          VIEWPORT_W - 240,
+          24
+        );
+        ctx.fillText(
+          `VEL VX:${Math.round(sim.player.vx)} VY:${Math.round(sim.player.vy)} ${sim.player.onGround ? 'GND' : 'AIR'}`,
+          VIEWPORT_W - 240,
+          40
+        );
+        const chSummary = (['A', 'B', 'C', 'D'] as LogicChannelId[])
+          .map((ch) => `${ch}:${sim.activeChannels[ch] ? '1' : '0'}`)
+          .join(' ');
+        ctx.fillText(`CH [${chSummary}]`, VIEWPORT_W - 240, 56);
+      }
+
       rafId = requestAnimationFrame(tick);
     };
 
@@ -3755,8 +4839,11 @@ export function PlatformerCanvas({
   }, [
     addScoreAndExp,
     handleBossDefeated,
+    heroOverride,
+    isSurvivalMode,
     kiraName,
     level,
+    mochiName,
     onCollectConsumable,
     onCollectTrophy,
     onDiscoverWaypoint,
@@ -3768,6 +4855,7 @@ export function PlatformerCanvas({
     spawnBurst,
     stageId,
     stageLegend,
+    winCondition,
   ]);
 
   useEffect(() => {
@@ -3793,25 +4881,36 @@ export function PlatformerCanvas({
   };
 
   return (
-    <div className="flex flex-col gap-2.5 w-full max-w-5xl mx-auto">
-      {/* Compact Mario-style Game Header */}
-      <div className="pixel-panel rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#FFFDF9]">
+    <div
+      className={
+        isPortrait
+          ? 'flex flex-col justify-between gap-2 w-full max-w-[440px] mx-auto min-h-[calc(100dvh-1.5rem)]'
+          : 'flex flex-col gap-2.5 w-full max-w-5xl mx-auto'
+      }
+    >
+      {/* Compact Game Header */}
+      <div className="pixel-panel rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#FFFDF9] shrink-0">
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             onClick={() => {
+              soundFX.stopBgm();
+              if (quickPlayMode && onExitQuickPlay) {
+                onExitQuickPlay();
+                return;
+              }
               if (isSurvivalMode && simRef.current) {
                 onRecordSurvivalTime?.(Math.floor(simRef.current.survivalElapsed));
               }
               onBackToMap();
             }}
             className="pixel-btn bg-[#F3EDF7] hover:bg-[#E7DDF0] px-2.5 py-1.5 rounded-xl text-[11px] font-pixel flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Kembali ke Peta Dunia"
+            title={quickPlayMode ? 'Kembali ke Studio Editor' : 'Kembali'}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            MAP
+            {quickPlayMode ? 'KEMBALI EDIT' : isPureArcade ? 'KELUAR' : 'MAP'}
           </button>
 
-          <div className="flex items-center gap-1" title="Nyawa Kira">
+          <div className="flex items-center gap-1" title="Nyawa">
             {Array.from({ length: maxHearts }).map((_, i) => (
               <Heart
                 key={i}
@@ -3822,20 +4921,51 @@ export function PlatformerCanvas({
             ))}
           </div>
 
-          <span className="font-pixel text-[11px] text-[#49639E] tabular-nums whitespace-nowrap">
-            LVL {rpgState.level} · MED {rpgState.meditationLevel}
-          </span>
+          {!isPureArcade && (
+            <span className="font-pixel text-[11px] text-[#49639E] tabular-nums whitespace-nowrap">
+              LVL {rpgState.level} · MED {rpgState.meditationLevel}
+            </span>
+          )}
 
           <div className="flex items-center gap-1 font-pixel text-xs text-[#B45309] tabular-nums">
             <Star className="w-4 h-4 fill-[#FDE047] text-[#3B2F4A]" />
             <span>{score}</span>
           </div>
 
+          {/* Speedrun Timer (always shown cleanly with tabular-nums) */}
+          <span
+            className="font-pixel text-[11px] text-[#0F766E] tabular-nums whitespace-nowrap"
+            title={
+              bestTimeMs
+                ? `Rekor Tercepat: ${formatSpeedrunTime(bestTimeMs)}`
+                : 'Timer Speedrun Stage'
+            }
+          >
+            {formatSpeedrunTime(elapsedRunMsUi)}
+            {bestTimeMs ? ` · REKOR ${formatSpeedrunTime(bestTimeMs)}` : ''}
+          </span>
+
+          {winCondition === 'collect_all_stars' && starProgressUi.total > 0 && (
+            <span className="font-pixel text-[10px] text-[#B45309] tabular-nums whitespace-nowrap">
+              · BINTANG {starProgressUi.collected}/{starProgressUi.total}
+            </span>
+          )}
+
+          {winCondition === 'defeat_all_bosses' && bossProgressUi.total > 0 && (
+            <span className="font-pixel text-[10px] text-[#B91C1C] tabular-nums whitespace-nowrap">
+              · BOSS {bossProgressUi.defeated}/{bossProgressUi.total}
+            </span>
+          )}
+
+          {checkpointActiveUi && (
+            <span className="font-pixel text-[10px] text-[#15803D] whitespace-nowrap">
+              · POS {checkpointActiveUi}
+            </span>
+          )}
+
           {isSurvivalMode && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#DCFCE7] border border-[#3B2F4A]/50 font-pixel text-[9px] text-[#166534] tabular-nums whitespace-nowrap">
-              <span>SURVIVAL</span>
-              <span>· W{survivalWaveUi}</span>
-              <span>· {formatTimeMmSs(survivalSecUi)}</span>
+            <div className="flex items-center gap-1.5 font-pixel text-[10px] text-[#166534] tabular-nums whitespace-nowrap">
+              <span>SURVIVAL · W{survivalWaveUi} · {formatTimeMmSs(survivalSecUi)}</span>
               <button
                 onClick={() => {
                   if (simRef.current) {
@@ -3850,34 +4980,46 @@ export function PlatformerCanvas({
             </div>
           )}
 
-          {(keyCountUi > 0 || (level.gates?.length ?? 0) > 0) && (
+          {(keyCountUi > 0 || (level.gates?.length ?? 0) > 0 || (level.doors?.length ?? 0) > 0) && (
             <div
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FEF3C7] border border-[#3B2F4A]/40 font-pixel text-[10px] text-[#B45309] tabular-nums"
-              title="Kunci Emas Gerbang"
+              className="flex items-center gap-1 font-pixel text-[10px] text-[#B45309] tabular-nums whitespace-nowrap"
+              title="Kunci Tersimpan (Emas / Merah / Hijau)"
             >
               <KeyRound className="w-3.5 h-3.5 text-[#D97706]" />
-              <span>{keyCountUi}</span>
+              <span>
+                {keyCountsByColorUi.gold > 0 || keyCountsByColorUi.ruby > 0 || keyCountsByColorUi.emerald > 0
+                  ? `E:${keyCountsByColorUi.gold} M:${keyCountsByColorUi.ruby} H:${keyCountsByColorUi.emerald}`
+                  : keyCountUi}
+              </span>
             </div>
           )}
 
-          {/* Dynamic 4-Season Badge */}
-          <span
-            className="px-2 py-1 rounded-lg border border-[#3B2F4A]/30 font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap"
-            style={{ backgroundColor: seasonInfo.badgeBg }}
-            title={`${seasonInfo.name}: ${seasonInfo.desc}`}
-          >
-            <Leaf className="w-3 h-3 text-[#15803D]" />
-            <span className="hidden md:inline">{seasonInfo.shortLabel.toUpperCase()}</span>
-          </span>
+          {(level.switches?.length ?? 0) > 0 && (
+            <span className="font-pixel text-[9px] text-[#49639E] tabular-nums whitespace-nowrap">
+              CH:{(['A', 'B', 'C', 'D'] as LogicChannelId[])
+                .filter((ch) => activeChannelsUi[ch])
+                .join(',') || '-'}
+            </span>
+          )}
 
-          {/* Dynamic Javanese Weather Badge */}
-          <span
-            className={`px-2 py-1 rounded-lg border border-[#3B2F4A]/30 font-pixel text-[9px] flex items-center gap-1 ${weatherInfo.badgeBg}`}
-            title={weatherInfo.effectText}
-          >
-            <WeatherIcon className="w-3 h-3" />
-            <span className="hidden md:inline">{weatherInfo.deity.toUpperCase()}</span>
-          </span>
+          {!isPureArcade && (
+            <>
+              <span
+                className="font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap text-[#15803D]"
+                title={`${seasonInfo.name}: ${seasonInfo.desc}`}
+              >
+                <Leaf className="w-3 h-3 text-[#15803D]" />
+                <span className="hidden md:inline">{seasonInfo.shortLabel.toUpperCase()}</span>
+              </span>
+              <span
+                className="font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap text-[#5B4D6B]"
+                title={weatherInfo.effectText}
+              >
+                <WeatherIcon className="w-3 h-3" />
+                <span className="hidden md:inline">{weatherInfo.deity.toUpperCase()}</span>
+              </span>
+            </>
+          )}
 
           {(speedBuffSec > 0 || shieldBuffSec > 0 || mudSlowUi) && (
             <span className="font-pixel text-[10px] text-[#0284C7] tabular-nums whitespace-nowrap">
@@ -3889,55 +5031,59 @@ export function PlatformerCanvas({
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={onOpenQuests}
-            className="pixel-btn bg-[#FEF3C7] hover:bg-[#FDE68A] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Buku Misi (Q)"
-          >
-            <ScrollText className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">MISI</span>
-          </button>
-          <button
-            onClick={onOpenFastTravel}
-            className="pixel-btn bg-[#DDF2FD] hover:bg-[#BAE6FD] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Fast Travel (M)"
-          >
-            <Compass className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">PETA</span>
-          </button>
-          <button
-            onClick={onOpenSkillMap}
-            className="pixel-btn bg-[#DCFCE7] hover:bg-[#BBF7D0] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Skill Map (K)"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">SKILL</span>
-            {rpgState.skillPoints > 0 && <span className="text-[#D97706]">({rpgState.skillPoints})</span>}
-          </button>
-          <button
-            onClick={onOpenWardrobe}
-            className="pixel-btn bg-[#FFE4EC] hover:bg-[#FFCDD9] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Busana Adat, Trofi & Tas (B)"
-          >
-            <Backpack className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">TAS</span>
-          </button>
-          <button
-            onClick={onOpenCraft}
-            className="pixel-btn bg-[#FED7AA] hover:bg-[#FDBA74] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Kerajinan Pusaka Tari"
-          >
-            <Hammer className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">TEMPA</span>
-          </button>
-          <button
-            onClick={onOpenLegend}
-            className="pixel-btn bg-[#E9D5FF] hover:bg-[#D8B4FE] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Kitab Legenda Lokal"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">KITAB</span>
-          </button>
+          {!isPureArcade && (
+            <>
+              <button
+                onClick={onOpenQuests}
+                className="pixel-btn bg-[#FEF3C7] hover:bg-[#FDE68A] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Buku Misi (Q)"
+              >
+                <ScrollText className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">MISI</span>
+              </button>
+              <button
+                onClick={onOpenFastTravel}
+                className="pixel-btn bg-[#DDF2FD] hover:bg-[#BAE6FD] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Fast Travel (M)"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">PETA</span>
+              </button>
+              <button
+                onClick={onOpenSkillMap}
+                className="pixel-btn bg-[#DCFCE7] hover:bg-[#BBF7D0] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Skill Map (K)"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">SKILL</span>
+                {rpgState.skillPoints > 0 && <span className="text-[#D97706]">({rpgState.skillPoints})</span>}
+              </button>
+              <button
+                onClick={onOpenWardrobe}
+                className="pixel-btn bg-[#FFE4EC] hover:bg-[#FFCDD9] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Busana Adat, Trofi & Tas (B)"
+              >
+                <Backpack className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">TAS</span>
+              </button>
+              <button
+                onClick={onOpenCraft}
+                className="pixel-btn bg-[#FED7AA] hover:bg-[#FDBA74] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Tempa Pusaka"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">TEMPA</span>
+              </button>
+              <button
+                onClick={onOpenLegend}
+                className="pixel-btn bg-[#E9D5FF] hover:bg-[#D8B4FE] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Kitab Legenda"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">KITAB</span>
+              </button>
+            </>
+          )}
           <button
             onClick={() => {
               const next = !followCamera;
@@ -3952,40 +5098,79 @@ export function PlatformerCanvas({
             }`}
             title={
               followCamera
-                ? 'Kamera Ikut Karakter AKTIF (klik untuk lepas kamera)'
-                : 'Kamera Diam / Bebas (klik untuk ikuti karakter)'
+                ? 'Kamera Ikut Karakter'
+                : 'Kamera Diam / Bebas'
             }
           >
             <Video className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">{followCamera ? 'CAM IKUT' : 'CAM DIAM'}</span>
+            <span className="hidden lg:inline">{followCamera ? 'IKUT' : 'DIAM'}</span>
           </button>
           {!followCamera && (
             <button
               onClick={recenterCameraNow}
               className="pixel-btn bg-[#FEF3C7] hover:bg-[#FDE68A] px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0"
-              title="Pusatkan Kamera ke Karakter Sekarang"
+              title="Pusatkan Kamera"
             >
               <Crosshair className="w-3.5 h-3.5 text-[#B45309]" />
             </button>
           )}
-          <button
-            onClick={onOpenEditor}
-            className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Studio Dunia Kreasiku"
-          >
-            <Paintbrush className="w-3.5 h-3.5 text-[#0F766E]" />
-            <span className="hidden lg:inline">EDIT</span>
-          </button>
+          {!isPureArcade && (
+            <button
+              onClick={onOpenEditor}
+              className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+              title="Buka Studio Editor"
+            >
+              <Hammer className="w-3.5 h-3.5 text-[#0F766E]" />
+              <span className="hidden lg:inline">EDIT</span>
+            </button>
+          )}
+          {quickPlayMode && (
+            <button
+              onClick={() => setShowDebugOverlay((v) => !v)}
+              className={`pixel-btn px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                showDebugOverlay ? 'bg-[#0F172A] text-[#38BDF8]' : 'bg-white text-[#3B2F4A]'
+              }`}
+              title="Overlay Debug Hitbox"
+            >
+              <Bug className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">HITBOX</span>
+            </button>
+          )}
+          {!isPureArcade && (
+            <button
+              onClick={() => {
+                if (!canvasRef.current) return;
+                soundFX.interact();
+                onCapturePhoto(canvasRef.current.toDataURL('image/png'), `${seasonInfo.shortLabel} · ${weatherInfo.name}`);
+              }}
+              className="pixel-btn bg-white hover:bg-[#FFF0F5] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
+              title="Ambil Foto"
+            >
+              <Camera className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            </button>
+          )}
+          {onCycleOrientation && (
+            <button
+              onClick={onCycleOrientation}
+              className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0"
+              title={`Mode Layar: ${getOrientationShortLabel(orientationMode)}`}
+              aria-label="Ubah orientasi layar"
+            >
+              <MonitorSmartphone className="w-3.5 h-3.5 text-[#0369A1]" />
+            </button>
+          )}
           <button
             onClick={() => {
-              if (!canvasRef.current) return;
-              soundFX.interact();
-              onCapturePhoto(canvasRef.current.toDataURL('image/png'), `${seasonInfo.shortLabel} · ${weatherInfo.name}`);
+              const next = !bgmMutedUi;
+              soundFX.setBgmMuted(next);
+              setBgmMutedUi(next);
             }}
-            className="pixel-btn bg-white hover:bg-[#FFF0F5] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Mode Foto Budaya"
+            className={`pixel-btn px-2 py-1.5 rounded-xl font-pixel text-[9px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              bgmMutedUi ? 'bg-[#F3EDF7] text-[#94A3B8]' : 'bg-[#FEF3C7] text-[#B45309]'
+            }`}
+            title={bgmMutedUi ? 'Nyalakan BGM' : 'Bisukan BGM'}
           >
-            <Camera className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            <Music className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onToggleMute}
@@ -3994,11 +5179,19 @@ export function PlatformerCanvas({
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
+          <button
+            onClick={() => setManualPaused((p) => !p)}
+            className="pixel-btn bg-[#FFF0F5] hover:bg-[#FFE4EC] p-1.5 rounded-xl shrink-0"
+            title="Jeda (Esc / P)"
+            aria-label="Jeda Permainan"
+          >
+            <Pause className="w-4 h-4 text-[#3B2F4A]" />
+          </button>
         </div>
       </div>
 
-      {/* Main 16:9 Mario Pixel Viewport */}
-      <div className="relative pixel-panel rounded-2xl overflow-hidden bg-[#FFF8ED]">
+      {/* Main 16:9 Pixel Viewport */}
+      <div className="relative pixel-panel rounded-2xl overflow-hidden bg-[#FFF8ED] shrink-0">
         <canvas
           ref={canvasRef}
           width={VIEWPORT_W}
@@ -4155,10 +5348,58 @@ export function PlatformerCanvas({
             </div>
           </div>
         )}
+        {/* Pause Menu Overlay (Esc / P / Tombol Pause) */}
+        {manualPaused && !stageCleared && !survivalOver && (
+          <div className="absolute inset-0 bg-[#3B2F4A]/55 flex items-center justify-center p-4 z-20">
+            <div className="pixel-panel rounded-2xl px-6 py-5 bg-[#FFFDF9] max-w-sm w-full space-y-3 text-center">
+              <p className="font-pixel text-xs text-[#49639E]">PERMAINAN DIJEDA</p>
+              <h3 className="font-display text-xl font-bold text-[#3B2F4A] truncate">
+                {level.title}
+              </h3>
+              <p className="text-xs font-bold text-[#64748B] tabular-nums">
+                Skor {score} · Waktu {formatSpeedrunTime(elapsedRunMsUi)}
+              </p>
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  onClick={() => setManualPaused(false)}
+                  className="pixel-btn bg-[#86EFAC] hover:bg-[#4ADE80] py-2.5 px-4 rounded-xl font-pixel text-[11px] flex items-center justify-center gap-2 whitespace-nowrap min-h-[42px]"
+                >
+                  <Play className="w-4 h-4" /> LANJUTKAN
+                </button>
+                <button
+                  onClick={() => {
+                    setManualPaused(false);
+                    setRestartNonce((n) => n + 1);
+                  }}
+                  className="pixel-btn bg-[#FEF3C7] hover:bg-[#FDE68A] py-2.5 px-4 rounded-xl font-pixel text-[11px] flex items-center justify-center gap-2 whitespace-nowrap min-h-[42px]"
+                >
+                  <RotateCcw className="w-4 h-4" /> ULANGI STAGE
+                </button>
+                <button
+                  onClick={() => setShowDebugOverlay((v) => !v)}
+                  className="pixel-btn bg-[#E0F2FE] hover:bg-[#BAE6FD] py-2 px-4 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-2 whitespace-nowrap min-h-[40px]"
+                >
+                  <Bug className="w-4 h-4 text-[#0284C7]" />{' '}
+                  {showDebugOverlay ? 'SEMBUNYIKAN HITBOX DEBUG' : 'TAMPILKAN HITBOX DEBUG'}
+                </button>
+                <button
+                  onClick={() => {
+                    soundFX.stopBgm();
+                    if (quickPlayMode && onExitQuickPlay) onExitQuickPlay();
+                    else onBackToMap();
+                  }}
+                  className="pixel-btn bg-[#FFE4EC] hover:bg-[#FFCDD9] py-2.5 px-4 rounded-xl font-pixel text-[11px] flex items-center justify-center gap-2 whitespace-nowrap min-h-[42px]"
+                >
+                  <ArrowLeft className="w-4 h-4" /> {quickPlayMode ? 'KEMBALI KE STUDIO' : 'KELUAR'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Inline Non-Popup NPC Conversation Box with Selectable Player Responses */}
-      {activeNpcId && !stageCleared && !survivalOver && (
+      {!isPureArcade && activeNpcId && !stageCleared && !survivalOver && (
         <InlineNpcChat
           npcId={activeNpcId}
           rpgState={rpgState}
@@ -4169,8 +5410,8 @@ export function PlatformerCanvas({
         />
       )}
 
-      {/* Tamed Companion Care Dock (Elus & Beri Makan!) */}
-      {tamedPetsUi.length > 0 && !stageCleared && !survivalOver && (
+      {/* Tamed Companion Care Dock (RPG Sakura Mode) */}
+      {!isPureArcade && tamedPetsUi.length > 0 && !stageCleared && !survivalOver && (
         <div className="pixel-panel rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center gap-2 overflow-x-auto">
           <span className="font-pixel text-[10px] text-[#DB2777] shrink-0 flex items-center gap-1 whitespace-nowrap">
             <Heart className="w-3.5 h-3.5 fill-[#FF6B8B] text-[#3B2F4A]" /> PENDAMPING
@@ -4217,8 +5458,8 @@ export function PlatformerCanvas({
         </div>
       )}
 
-      {/* Active Skill Cooldown Bar (All unlocked skills have cooldowns!) */}
-      {rpgState.unlockedSkills.length > 0 && (
+      {/* Active Skill Cooldown Bar (RPG Sakura Mode) */}
+      {!isPureArcade && rpgState.unlockedSkills.length > 0 && (
         <div className="pixel-panel rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center gap-2 overflow-x-auto">
           <span className="font-pixel text-[10px] text-[#49639E] shrink-0 flex items-center gap-1">
             <Zap className="w-3.5 h-3.5 text-[#F59E0B]" /> SKILL
@@ -4255,8 +5496,12 @@ export function PlatformerCanvas({
         </div>
       )}
 
-      {/* Sleek Arcade Control & Quick-Item Dock */}
-      <div className="pixel-panel rounded-2xl p-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2 select-none">
+      {/* Ergonomic Thumb-Zone Arcade Control & Quick-Item Dock */}
+      <div
+        className={`pixel-panel rounded-2xl bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2 select-none shrink-0 ${
+          isPortrait ? 'p-3 mt-auto' : 'p-2.5'
+        }`}
+      >
         {/* Left: D-Pad */}
         <div className="flex items-center gap-2">
           <button
@@ -4269,7 +5514,9 @@ export function PlatformerCanvas({
             onPointerLeave={() => {
               keysRef.current.left = false;
             }}
-            className="pixel-btn w-12 h-12 md:w-13 md:h-13 rounded-xl bg-[#F3EDF7] active:bg-[#E2D4EA] flex items-center justify-center"
+            className={`pixel-btn rounded-xl bg-[#F3EDF7] active:bg-[#E2D4EA] flex items-center justify-center ${
+              isPortrait ? 'w-14 h-14' : 'w-12 h-12 md:w-13 md:h-13'
+            }`}
             aria-label="Jalan Kiri"
           >
             <ArrowLeft className="w-6 h-6" />
@@ -4284,76 +5531,92 @@ export function PlatformerCanvas({
             onPointerLeave={() => {
               keysRef.current.right = false;
             }}
-            className="pixel-btn w-12 h-12 md:w-13 md:h-13 rounded-xl bg-[#F3EDF7] active:bg-[#E2D4EA] flex items-center justify-center"
+            className={`pixel-btn rounded-xl bg-[#F3EDF7] active:bg-[#E2D4EA] flex items-center justify-center ${
+              isPortrait ? 'w-14 h-14' : 'w-12 h-12 md:w-13 md:h-13'
+            }`}
             aria-label="Jalan Kanan"
           >
             <ArrowRight className="w-6 h-6" />
           </button>
         </div>
 
-        {/* Center: Compact Quick-Use Item Slots */}
-        <div className="flex items-center gap-1.5">
-          {(Object.keys(CONSUMABLE_ITEMS) as ConsumableId[]).map((cid) => {
-            const item = CONSUMABLE_ITEMS[cid];
-            const qty = rpgState.inventory[cid] || 0;
-            return (
-              <button
-                key={cid}
-                disabled={qty <= 0}
-                onClick={() => handleUseItemInStage(cid)}
-                title={`${item.name}: ${item.effectText}`}
-                className="relative w-11 h-11 rounded-xl border-2 border-[#3B2F4A] bg-white hover:bg-[#F0FDF4] disabled:opacity-40 flex items-center justify-center"
-              >
-                <PixelSpritePreview sprite={SPRITE_MAP[item.spriteId]} scale={1} animate={false} />
-                <span className="absolute -bottom-1 -right-1 bg-[#FDE047] border border-[#3B2F4A] rounded px-1 font-pixel text-[9px] leading-tight">
-                  {qty}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {/* Center: Compact Quick-Use Item Slots (RPG Sakura Mode) */}
+        {!isPureArcade && (
+          <div className="flex items-center gap-1.5">
+            {(Object.keys(CONSUMABLE_ITEMS) as ConsumableId[]).map((cid) => {
+              const item = CONSUMABLE_ITEMS[cid];
+              const qty = rpgState.inventory[cid] || 0;
+              return (
+                <button
+                  key={cid}
+                  disabled={qty <= 0}
+                  onClick={() => handleUseItemInStage(cid)}
+                  title={`${item.name}: ${item.effectText}`}
+                  className="relative w-11 h-11 rounded-xl border-2 border-[#3B2F4A] bg-white hover:bg-[#F0FDF4] disabled:opacity-40 flex items-center justify-center"
+                >
+                  <PixelSpritePreview sprite={SPRITE_MAP[item.spriteId]} scale={1} animate={false} />
+                  <span className="absolute -bottom-1 -right-1 bg-[#FDE047] border border-[#3B2F4A] rounded px-1 font-pixel text-[9px] leading-tight">
+                    {qty}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Right: Meditation (C), Dance Combo (F), Interact (E), Jump */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={toggleMeditation}
-            title="Meditasi (Tombol C)"
-            className={`pixel-btn h-12 px-3 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
-              meditatingUi ? 'bg-[#FBCFE8] ring-2 ring-[#DB2777]' : 'bg-[#F3E8FF]'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-[#DB2777]" />
-            <span className="hidden sm:inline">MEDITASI</span>
-          </button>
-          <button
-            onClick={triggerDanceCombo}
-            title="Kombo Tari Nusantara (Tombol F)"
-            className="pixel-btn h-12 px-3 rounded-xl bg-[#FED7AA] hover:bg-[#FDBA74] font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            <Flame className="w-4 h-4 text-[#C2410C]" />
-            TARI
-          </button>
+          {!isPureArcade && (
+            <>
+              <button
+                onClick={toggleMeditation}
+                title="Meditasi (C)"
+                className={`pixel-btn px-3 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  isPortrait ? 'h-12' : 'h-12'
+                } ${meditatingUi ? 'bg-[#FBCFE8] ring-2 ring-[#DB2777]' : 'bg-[#F3E8FF]'}`}
+              >
+                <Sparkles className="w-4 h-4 text-[#DB2777]" />
+                {!isPortrait && <span className="hidden sm:inline">MEDITASI</span>}
+              </button>
+              <button
+                onClick={triggerDanceCombo}
+                title="Serangan Tari (F)"
+                className={`pixel-btn px-3 rounded-xl bg-[#FED7AA] hover:bg-[#FDBA74] font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  isPortrait ? 'h-12' : 'h-12'
+                }`}
+              >
+                <Flame className="w-4 h-4 text-[#C2410C]" />
+                {!isPortrait && <span>TARI</span>}
+              </button>
+            </>
+          )}
           <button
             onClick={triggerInteract}
-            disabled={!nearbyProp && !nearbyPuzzle && !nearbyAnimal}
-            className={`pixel-btn h-12 px-3 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
-              nearbyProp || nearbyPuzzle || nearbyAnimal
+            disabled={!nearbyProp && !nearbyPuzzle && !nearbyAnimal && !nearbyWarpUi && !nearbySwitchUi}
+            className={`pixel-btn px-3 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              isPortrait ? 'h-14' : 'h-12'
+            } ${
+              nearbyProp || nearbyPuzzle || nearbyAnimal || nearbyWarpUi || nearbySwitchUi
                 ? 'bg-[#7DD3FC] ring-2 ring-[#FDE047]'
                 : 'bg-[#E5E7EB] opacity-45'
             }`}
           >
             <Hand className="w-4 h-4" />
-            {nearbyAnimal
-              ? nearbyAnimal.tamed
-                ? 'ELUS'
-                : 'JINAKKAN'
-              : nearbyPuzzle
-                ? 'TEKA-TEKI'
-                : nearbyProp?.npcId
-                  ? 'NGOBROL'
-                  : nearbyProp?.isReliefTrigger
-                    ? 'RELIEF'
-                    : 'PERIKSA'}
+            {nearbySwitchUi
+              ? `SAKLAR ${nearbySwitchUi.channelId}`
+              : nearbyWarpUi
+                ? `WARP (${nearbyWarpUi.warpCode})`
+                : nearbyAnimal
+                  ? nearbyAnimal.tamed
+                    ? 'ELUS'
+                    : 'JINAKKAN'
+                  : nearbyPuzzle
+                    ? 'TEKA-TEKI'
+                    : nearbyProp?.npcId
+                      ? 'NGOBROL'
+                      : nearbyProp?.isReliefTrigger
+                        ? 'RELIEF'
+                        : 'AKSI'}
           </button>
           <button
             onPointerDown={() => {
@@ -4366,11 +5629,13 @@ export function PlatformerCanvas({
             onPointerLeave={() => {
               keysRef.current.jump = false;
             }}
-            className="pixel-btn h-12 px-4 rounded-xl bg-[#FDE047] active:bg-[#FACC15] font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0"
+            className={`pixel-btn px-4 rounded-xl bg-[#FDE047] active:bg-[#FACC15] font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              isPortrait ? 'h-14 px-5' : 'h-12'
+            }`}
             aria-label="Lompat"
           >
             <ArrowUp className="w-4 h-4" />
-            LOMPAT
+            <span>LOMPAT</span>
           </button>
         </div>
       </div>

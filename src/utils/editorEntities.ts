@@ -22,6 +22,12 @@ export type SelectionRef =
   | { kind: 'portal'; id: string }
   | { kind: 'animal'; id: string }
   | { kind: 'boss'; id: string }
+  | { kind: 'checkpoint'; id: string }
+  | { kind: 'warp'; id: string }
+  | { kind: 'switch'; id: string }
+  | { kind: 'door'; id: string }
+  | { kind: 'triggerZone'; id: string }
+  | { kind: 'customObject'; id: string }
   | { kind: 'water'; index: number }
   | { kind: 'spawn' }
   | { kind: 'goal' };
@@ -59,6 +65,12 @@ export interface ObjectClipboardData {
   portals: NonNullable<LevelConfig['portals']>;
   animals: NonNullable<LevelConfig['animals']>;
   bosses: NonNullable<LevelConfig['bosses']>;
+  checkpoints: NonNullable<LevelConfig['checkpoints']>;
+  warps: NonNullable<LevelConfig['warps']>;
+  switches: NonNullable<LevelConfig['switches']>;
+  doors: NonNullable<LevelConfig['doors']>;
+  triggerZones: NonNullable<LevelConfig['triggerZones']>;
+  customObjects: NonNullable<LevelConfig['customObjects']>;
 }
 
 const LAYER_RANK: Record<ObjectLayer, number> = {
@@ -318,6 +330,131 @@ export function getOrderedEntities(level: LevelConfig): OrderedEntityInfo[] {
       layer: bs.layer || 'mid',
       zIndex: bs.zIndex ?? 0,
       groupId: bs.groupId,
+      scale: sc,
+      baseOrder: order++,
+    });
+  }
+
+  for (const cp of level.checkpoints || []) {
+    const sc = getEffectiveScale(cp);
+    const dims = getItemDims(cp.spriteId, sc);
+    list.push({
+      sel: { kind: 'checkpoint', id: cp.id },
+      kind: 'checkpoint',
+      id: cp.id,
+      spriteId: cp.spriteId,
+      label: cp.label || 'Checkpoint',
+      x: cp.x,
+      y: cp.y,
+      w: dims.w,
+      h: dims.h,
+      layer: cp.layer || 'mid',
+      zIndex: cp.zIndex ?? 0,
+      groupId: cp.groupId,
+      scale: sc,
+      baseOrder: order++,
+    });
+  }
+
+  for (const wp of level.warps || []) {
+    const sc = getEffectiveScale(wp);
+    const dims = getItemDims(wp.spriteId, sc);
+    list.push({
+      sel: { kind: 'warp', id: wp.id },
+      kind: 'warp',
+      id: wp.id,
+      spriteId: wp.spriteId,
+      label: wp.label || `Warp ${wp.warpCode || 'A'}`,
+      x: wp.x,
+      y: wp.y,
+      w: dims.w,
+      h: dims.h,
+      layer: wp.layer || 'mid',
+      zIndex: wp.zIndex ?? 0,
+      groupId: wp.groupId,
+      scale: sc,
+      baseOrder: order++,
+    });
+  }
+
+  for (const sw of level.switches || []) {
+    const sc = getEffectiveScale(sw);
+    const dims = getItemDims(sw.spriteId, sc);
+    list.push({
+      sel: { kind: 'switch', id: sw.id },
+      kind: 'switch',
+      id: sw.id,
+      spriteId: sw.spriteId,
+      label: sw.label || `Saklar Ch:${sw.channelId}`,
+      x: sw.x,
+      y: sw.y,
+      w: dims.w,
+      h: dims.h,
+      layer: sw.layer || 'mid',
+      zIndex: sw.zIndex ?? 0,
+      groupId: sw.groupId,
+      scale: sc,
+      baseOrder: order++,
+    });
+  }
+
+  for (const dr of level.doors || []) {
+    const sc = getEffectiveScale(dr);
+    const dims = getItemDims(dr.spriteId, sc);
+    list.push({
+      sel: { kind: 'door', id: dr.id },
+      kind: 'door',
+      id: dr.id,
+      spriteId: dr.spriteId,
+      label: dr.label || `Pintu (${dr.openBy === 'switch' ? dr.channelId : dr.keyColor || 'gold'})`,
+      x: dr.x,
+      y: dr.y,
+      w: dims.w,
+      h: dims.h,
+      layer: dr.layer || 'mid',
+      zIndex: dr.zIndex ?? 0,
+      groupId: dr.groupId,
+      scale: sc,
+      baseOrder: order++,
+    });
+  }
+
+  for (const tz of level.triggerZones || []) {
+    const sc = getEffectiveScale(tz);
+    list.push({
+      sel: { kind: 'triggerZone', id: tz.id },
+      kind: 'triggerZone',
+      id: tz.id,
+      spriteId: tz.spriteId,
+      label: tz.title || `Zona (${tz.actionType})`,
+      x: tz.x,
+      y: tz.y,
+      w: Math.max(36, tz.width || 96),
+      h: Math.max(36, tz.height || 96),
+      layer: tz.layer || 'fg',
+      zIndex: tz.zIndex ?? 0,
+      groupId: tz.groupId,
+      scale: sc,
+      baseOrder: order++,
+    });
+  }
+
+  for (const co of level.customObjects || []) {
+    const sc = getEffectiveScale(co);
+    const size = 16 * sc;
+    list.push({
+      sel: { kind: 'customObject', id: co.id },
+      kind: 'customObject',
+      id: co.id,
+      spriteId: co.customSpriteId,
+      label: `Sprite Kustom`,
+      x: co.x,
+      y: co.y,
+      w: size,
+      h: size,
+      layer: co.layer || 'mid',
+      zIndex: co.zIndex ?? 0,
+      groupId: co.groupId,
       scale: sc,
       baseOrder: order++,
     });
@@ -654,6 +791,60 @@ export function moveSelectionFromOrigins(
     return { ...bs, x: nx, y: ny, minX, maxX };
   });
 
+  const checkpoints = (level.checkpoints || []).map((cp) => {
+    const o = keySet.get(`checkpoint:${cp.id}`);
+    if (!o) return cp;
+    const d = getItemDims(cp.spriteId, getEffectiveScale(cp));
+    return { ...cp, x: nextX(o, d.w), y: nextY(o, d.h) };
+  });
+
+  const warps = (level.warps || []).map((wp) => {
+    const o = keySet.get(`warp:${wp.id}`);
+    if (!o) return wp;
+    const d = getItemDims(wp.spriteId, getEffectiveScale(wp));
+    return { ...wp, x: nextX(o, d.w), y: nextY(o, d.h) };
+  });
+
+  const switches = (level.switches || []).map((sw) => {
+    const o = keySet.get(`switch:${sw.id}`);
+    if (!o) return sw;
+    const d = getItemDims(sw.spriteId, getEffectiveScale(sw));
+    return { ...sw, x: nextX(o, d.w), y: nextY(o, d.h) };
+  });
+
+  const doors = (level.doors || []).map((dr) => {
+    const o = keySet.get(`door:${dr.id}`);
+    if (!o) return dr;
+    const d = getItemDims(dr.spriteId, getEffectiveScale(dr));
+    return { ...dr, x: nextX(o, d.w), y: nextY(o, d.h) };
+  });
+
+  const triggerZones = (level.triggerZones || []).map((tz) => {
+    const o = keySet.get(`triggerZone:${tz.id}`);
+    if (!o) return tz;
+    return {
+      ...tz,
+      x: nextX(o, tz.width || 96),
+      y: nextY(o, tz.height || 96),
+    };
+  });
+
+  const customObjects = (level.customObjects || []).map((co) => {
+    const o = keySet.get(`customObject:${co.id}`);
+    if (!o) return co;
+    const sz = 16 * getEffectiveScale(co);
+    const nx = nextX(o, sz);
+    const ny = nextY(o, sz);
+    const span = typeof co.minX === 'number' && typeof co.maxX === 'number' ? Math.max(60, co.maxX - co.minX) : 140;
+    return {
+      ...co,
+      x: nx,
+      y: ny,
+      minX: isFreeSpace ? nx - Math.round(span / 2) : Math.max(10, nx - Math.round(span / 2)),
+      maxX: isWideWorld ? nx + Math.round(span / 2) : Math.min(level.worldWidth - sz, nx + Math.round(span / 2)),
+    };
+  });
+
   return {
     ...level,
     worldWidth: ensureUnlimitedWidth(level, maxNeededX),
@@ -672,6 +863,12 @@ export function moveSelectionFromOrigins(
     portals,
     animals,
     bosses,
+    checkpoints,
+    warps,
+    switches,
+    doors,
+    triggerZones,
+    customObjects,
   };
 }
 
@@ -707,6 +904,24 @@ export function setEntitiesLayer(
     ),
     bosses: (level.bosses || []).map((bs) =>
       keys.has(`boss:${bs.id}`) ? { ...bs, layer } : bs
+    ),
+    checkpoints: (level.checkpoints || []).map((cp) =>
+      keys.has(`checkpoint:${cp.id}`) ? { ...cp, layer } : cp
+    ),
+    warps: (level.warps || []).map((wp) =>
+      keys.has(`warp:${wp.id}`) ? { ...wp, layer } : wp
+    ),
+    switches: (level.switches || []).map((sw) =>
+      keys.has(`switch:${sw.id}`) ? { ...sw, layer } : sw
+    ),
+    doors: (level.doors || []).map((dr) =>
+      keys.has(`door:${dr.id}`) ? { ...dr, layer } : dr
+    ),
+    triggerZones: (level.triggerZones || []).map((tz) =>
+      keys.has(`triggerZone:${tz.id}`) ? { ...tz, layer } : tz
+    ),
+    customObjects: (level.customObjects || []).map((co) =>
+      keys.has(`customObject:${co.id}`) ? { ...co, layer } : co
     ),
   };
 }
@@ -764,6 +979,24 @@ export function reorderEntitiesZ(
     bosses: (level.bosses || []).map((bs) =>
       keys.has(`boss:${bs.id}`) ? { ...bs, zIndex: nextZ(bs.zIndex) } : bs
     ),
+    checkpoints: (level.checkpoints || []).map((cp) =>
+      keys.has(`checkpoint:${cp.id}`) ? { ...cp, zIndex: nextZ(cp.zIndex) } : cp
+    ),
+    warps: (level.warps || []).map((wp) =>
+      keys.has(`warp:${wp.id}`) ? { ...wp, zIndex: nextZ(wp.zIndex) } : wp
+    ),
+    switches: (level.switches || []).map((sw) =>
+      keys.has(`switch:${sw.id}`) ? { ...sw, zIndex: nextZ(sw.zIndex) } : sw
+    ),
+    doors: (level.doors || []).map((dr) =>
+      keys.has(`door:${dr.id}`) ? { ...dr, zIndex: nextZ(dr.zIndex) } : dr
+    ),
+    triggerZones: (level.triggerZones || []).map((tz) =>
+      keys.has(`triggerZone:${tz.id}`) ? { ...tz, zIndex: nextZ(tz.zIndex) } : tz
+    ),
+    customObjects: (level.customObjects || []).map((co) =>
+      keys.has(`customObject:${co.id}`) ? { ...co, zIndex: nextZ(co.zIndex) } : co
+    ),
   };
 }
 
@@ -800,6 +1033,24 @@ export function setEntitiesGroup(
     bosses: (level.bosses || []).map((bs) =>
       keys.has(`boss:${bs.id}`) ? { ...bs, groupId } : bs
     ),
+    checkpoints: (level.checkpoints || []).map((cp) =>
+      keys.has(`checkpoint:${cp.id}`) ? { ...cp, groupId } : cp
+    ),
+    warps: (level.warps || []).map((wp) =>
+      keys.has(`warp:${wp.id}`) ? { ...wp, groupId } : wp
+    ),
+    switches: (level.switches || []).map((sw) =>
+      keys.has(`switch:${sw.id}`) ? { ...sw, groupId } : sw
+    ),
+    doors: (level.doors || []).map((dr) =>
+      keys.has(`door:${dr.id}`) ? { ...dr, groupId } : dr
+    ),
+    triggerZones: (level.triggerZones || []).map((tz) =>
+      keys.has(`triggerZone:${tz.id}`) ? { ...tz, groupId } : tz
+    ),
+    customObjects: (level.customObjects || []).map((co) =>
+      keys.has(`customObject:${co.id}`) ? { ...co, groupId } : co
+    ),
   };
 }
 
@@ -821,6 +1072,12 @@ export function deleteEntitiesFromLevel(level: LevelConfig, selected: SelectionR
     portals: (level.portals || []).filter((pt) => !keys.has(`portal:${pt.id}`)),
     animals: (level.animals || []).filter((an) => !keys.has(`animal:${an.id}`)),
     bosses: (level.bosses || []).filter((bs) => !keys.has(`boss:${bs.id}`)),
+    checkpoints: (level.checkpoints || []).filter((cp) => !keys.has(`checkpoint:${cp.id}`)),
+    warps: (level.warps || []).filter((wp) => !keys.has(`warp:${wp.id}`)),
+    switches: (level.switches || []).filter((sw) => !keys.has(`switch:${sw.id}`)),
+    doors: (level.doors || []).filter((dr) => !keys.has(`door:${dr.id}`)),
+    triggerZones: (level.triggerZones || []).filter((tz) => !keys.has(`triggerZone:${tz.id}`)),
+    customObjects: (level.customObjects || []).filter((co) => !keys.has(`customObject:${co.id}`)),
     waterZones: (level.waterZones || []).filter((_, i) => !waterIndices.has(i)),
   };
 }
@@ -911,6 +1168,30 @@ export function copyEntitiesToClipboard(
         maxX: bs.maxX - ox,
         dropCollectible: bs.dropCollectible ? { ...bs.dropCollectible } : undefined,
       })),
+    checkpoints: (level.checkpoints || [])
+      .filter((cp) => keys.has(`checkpoint:${cp.id}`))
+      .map((cp) => ({ ...cp, x: cp.x - ox, y: cp.y - oy })),
+    warps: (level.warps || [])
+      .filter((wp) => keys.has(`warp:${wp.id}`))
+      .map((wp) => ({ ...wp, x: wp.x - ox, y: wp.y - oy, targetWarpId: undefined })),
+    switches: (level.switches || [])
+      .filter((sw) => keys.has(`switch:${sw.id}`))
+      .map((sw) => ({ ...sw, x: sw.x - ox, y: sw.y - oy })),
+    doors: (level.doors || [])
+      .filter((dr) => keys.has(`door:${dr.id}`))
+      .map((dr) => ({ ...dr, x: dr.x - ox, y: dr.y - oy })),
+    triggerZones: (level.triggerZones || [])
+      .filter((tz) => keys.has(`triggerZone:${tz.id}`))
+      .map((tz) => ({ ...tz, x: tz.x - ox, y: tz.y - oy })),
+    customObjects: (level.customObjects || [])
+      .filter((co) => keys.has(`customObject:${co.id}`))
+      .map((co) => ({
+        ...co,
+        x: co.x - ox,
+        y: co.y - oy,
+        minX: typeof co.minX === 'number' ? co.minX - ox : undefined,
+        maxX: typeof co.maxX === 'number' ? co.maxX - ox : undefined,
+      })),
   };
 }
 
@@ -926,7 +1207,13 @@ export function countClipboardItems(clip: ObjectClipboardData): number {
     clip.gates.length +
     clip.portals.length +
     clip.animals.length +
-    clip.bosses.length
+    clip.bosses.length +
+    clip.checkpoints.length +
+    clip.warps.length +
+    (clip.switches?.length || 0) +
+    (clip.doors?.length || 0) +
+    (clip.triggerZones?.length || 0) +
+    (clip.customObjects?.length || 0)
   );
 }
 
@@ -1120,6 +1407,73 @@ export function pasteClipboardEntities(
     };
   });
 
+  const newCheckpoints = (clip.checkpoints || []).map((cp, i) => {
+    const id = `pst-cp-${uid}-${i}`;
+    const d = getItemDims(cp.spriteId, getEffectiveScale(cp));
+    const x = clampX(targetOriginX + cp.x, d.w);
+    const y = clampY(targetOriginY + cp.y, d.h);
+    maxNeededX = Math.max(maxNeededX, x + d.w);
+    pastedSelections.push({ kind: 'checkpoint', id });
+    return { ...cp, id, groupId: remapGroup(cp.groupId), x, y };
+  });
+
+  const newWarps = (clip.warps || []).map((wp, i) => {
+    const id = `pst-wp-${uid}-${i}`;
+    const d = getItemDims(wp.spriteId, getEffectiveScale(wp));
+    const x = clampX(targetOriginX + wp.x, d.w);
+    const y = clampY(targetOriginY + wp.y, d.h);
+    maxNeededX = Math.max(maxNeededX, x + d.w);
+    pastedSelections.push({ kind: 'warp', id });
+    return { ...wp, id, groupId: remapGroup(wp.groupId), x, y };
+  });
+
+  const newSwitches = (clip.switches || []).map((sw, i) => {
+    const id = `pst-sw-${uid}-${i}`;
+    const d = getItemDims(sw.spriteId, getEffectiveScale(sw));
+    const x = clampX(targetOriginX + sw.x, d.w);
+    const y = clampY(targetOriginY + sw.y, d.h);
+    maxNeededX = Math.max(maxNeededX, x + d.w);
+    pastedSelections.push({ kind: 'switch', id });
+    return { ...sw, id, groupId: remapGroup(sw.groupId), x, y };
+  });
+
+  const newDoors = (clip.doors || []).map((dr, i) => {
+    const id = `pst-dr-${uid}-${i}`;
+    const d = getItemDims(dr.spriteId, getEffectiveScale(dr));
+    const x = clampX(targetOriginX + dr.x, d.w);
+    const y = clampY(targetOriginY + dr.y, d.h);
+    maxNeededX = Math.max(maxNeededX, x + d.w);
+    pastedSelections.push({ kind: 'door', id });
+    return { ...dr, id, groupId: remapGroup(dr.groupId), x, y };
+  });
+
+  const newTriggers = (clip.triggerZones || []).map((tz, i) => {
+    const id = `pst-tz-${uid}-${i}`;
+    const x = clampX(targetOriginX + tz.x, tz.width || 96);
+    const y = clampY(targetOriginY + tz.y, tz.height || 96);
+    maxNeededX = Math.max(maxNeededX, x + (tz.width || 96));
+    pastedSelections.push({ kind: 'triggerZone', id });
+    return { ...tz, id, groupId: remapGroup(tz.groupId), x, y };
+  });
+
+  const newCustomObjs = (clip.customObjects || []).map((co, i) => {
+    const id = `pst-co-${uid}-${i}`;
+    const sz = 16 * getEffectiveScale(co);
+    const x = clampX(targetOriginX + co.x, sz);
+    const y = clampY(targetOriginY + co.y, sz);
+    maxNeededX = Math.max(maxNeededX, x + sz);
+    pastedSelections.push({ kind: 'customObject', id });
+    return {
+      ...co,
+      id,
+      groupId: remapGroup(co.groupId),
+      x,
+      y,
+      minX: typeof co.minX === 'number' ? targetOriginX + co.minX : undefined,
+      maxX: typeof co.maxX === 'number' ? targetOriginX + co.maxX : undefined,
+    };
+  });
+
   return {
     nextLevel: {
       ...level,
@@ -1135,7 +1489,301 @@ export function pasteClipboardEntities(
       portals: [...(level.portals || []), ...newPortals],
       animals: [...(level.animals || []), ...newAnimals],
       bosses: [...(level.bosses || []), ...newBosses],
+      checkpoints: [...(level.checkpoints || []), ...newCheckpoints],
+      warps: [...(level.warps || []), ...newWarps],
+      switches: [...(level.switches || []), ...newSwitches],
+      doors: [...(level.doors || []), ...newDoors],
+      triggerZones: [...(level.triggerZones || []), ...newTriggers],
+      customObjects: [...(level.customObjects || []), ...newCustomObjs],
     },
     pastedSelections,
   };
+}
+
+// ==================== DIRECT CANVAS CONTROL HANDLES ====================
+
+export interface CanvasHandleDef {
+  id: string;
+  sel: SelectionRef;
+  role: 'mp_end' | 'patrol_min' | 'patrol_max' | 'hazard_range';
+  x: number; // world center X of handle
+  y: number; // world center Y of handle
+  anchorX: number; // world center X of entity anchor
+  anchorY: number; // world center Y of entity anchor
+  color: string;
+  label: string;
+}
+
+export function getEntityControlHandles(
+  level: LevelConfig,
+  sel: SelectionRef | null
+): CanvasHandleDef[] {
+  if (!sel) return [];
+
+  if (sel.kind === 'movingPlatform') {
+    const mp = (level.movingPlatforms || []).find((m) => m.id === sel.id);
+    if (!mp) return [];
+    const d = getItemDims(mp.spriteId, getEffectiveScale(mp));
+    const ax = mp.x + d.w / 2;
+    const ay = mp.y + d.h / 2;
+    const hx = mp.endX + d.w / 2;
+    const hy = mp.endY + d.h / 2;
+    return [
+      {
+        id: `hdl:${sel.id}:end`,
+        sel,
+        role: 'mp_end',
+        x: hx,
+        y: hy,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#0EA5E9',
+        label: `Tujuan (${Math.round(mp.endX)}, ${Math.round(mp.endY)})`,
+      },
+    ];
+  }
+
+  if (sel.kind === 'enemy') {
+    const en = level.enemies.find((e) => e.id === sel.id);
+    if (!en || en.freeRoam) return [];
+    const d = getItemDims(en.spriteId, getEffectiveScale(en));
+    const ax = en.x + d.w / 2;
+    const ay = en.y + d.h / 2;
+    return [
+      {
+        id: `hdl:${sel.id}:min`,
+        sel,
+        role: 'patrol_min',
+        x: en.minX,
+        y: ay,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#F59E0B',
+        label: `Min ${Math.round(en.minX)}`,
+      },
+      {
+        id: `hdl:${sel.id}:max`,
+        sel,
+        role: 'patrol_max',
+        x: en.maxX + d.w,
+        y: ay,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#F59E0B',
+        label: `Max ${Math.round(en.maxX)}`,
+      },
+    ];
+  }
+
+  if (sel.kind === 'animal') {
+    const an = (level.animals || []).find((a) => a.id === sel.id);
+    if (!an) return [];
+    const d = getItemDims(an.spriteId, getEffectiveScale(an));
+    const ax = an.x + d.w / 2;
+    const ay = an.y + d.h / 2;
+    return [
+      {
+        id: `hdl:${sel.id}:min`,
+        sel,
+        role: 'patrol_min',
+        x: an.minX,
+        y: ay,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#10B981',
+        label: `Min ${Math.round(an.minX)}`,
+      },
+      {
+        id: `hdl:${sel.id}:max`,
+        sel,
+        role: 'patrol_max',
+        x: an.maxX + d.w,
+        y: ay,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#10B981',
+        label: `Max ${Math.round(an.maxX)}`,
+      },
+    ];
+  }
+
+  if (sel.kind === 'boss') {
+    const bs = (level.bosses || []).find((b) => b.id === sel.id);
+    if (!bs) return [];
+    const d = getItemDims(bs.spriteId, getEffectiveScale(bs));
+    const ax = bs.x + d.w / 2;
+    const ay = bs.y + d.h / 2;
+    return [
+      {
+        id: `hdl:${sel.id}:min`,
+        sel,
+        role: 'patrol_min',
+        x: bs.minX,
+        y: ay,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#EF4444',
+        label: `Min ${Math.round(bs.minX)}`,
+      },
+      {
+        id: `hdl:${sel.id}:max`,
+        sel,
+        role: 'patrol_max',
+        x: bs.maxX + d.w,
+        y: ay,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#EF4444',
+        label: `Max ${Math.round(bs.maxX)}`,
+      },
+    ];
+  }
+
+  if (sel.kind === 'hazard') {
+    const hz = (level.hazards || []).find((h) => h.id === sel.id);
+    if (!hz) return [];
+    const pat = hz.motionPattern || 'static';
+    if (pat !== 'vertical_bounce' && pat !== 'horizontal_patrol' && pat !== 'circular_orbit') {
+      return [];
+    }
+    const d = getItemDims(hz.spriteId, getEffectiveScale(hz));
+    const ax = hz.x + d.w / 2;
+    const ay = hz.y + d.h / 2;
+    const range = Math.max(24, hz.motionRange ?? 64);
+    const hx = pat === 'vertical_bounce' ? ax : ax + range;
+    const hy = pat === 'vertical_bounce' ? ay - range : ay;
+    return [
+      {
+        id: `hdl:${sel.id}:range`,
+        sel,
+        role: 'hazard_range',
+        x: hx,
+        y: hy,
+        anchorX: ax,
+        anchorY: ay,
+        color: '#A855F7',
+        label: `Jarak ${Math.round(range)}px`,
+      },
+    ];
+  }
+
+  return [];
+}
+
+export function applyHandleDrag(
+  level: LevelConfig,
+  handle: CanvasHandleDef,
+  worldX: number,
+  worldY: number
+): LevelConfig {
+  const { sel, role } = handle;
+  const isFreeSpace = Boolean(level.unlimitedSpace);
+  const isWideWorld = Boolean(level.unlimitedWorld || isFreeSpace);
+
+  if (sel.kind === 'movingPlatform' && role === 'mp_end') {
+    let maxNeededX = level.worldWidth;
+    const movingPlatforms = (level.movingPlatforms || []).map((mp) => {
+      if (mp.id !== sel.id) return mp;
+      const d = getItemDims(mp.spriteId, getEffectiveScale(mp));
+      const rawX = worldX - d.w / 2;
+      const rawY = worldY - d.h / 2;
+      const endX = isFreeSpace
+        ? Math.round(rawX)
+        : isWideWorld
+          ? Math.max(0, Math.round(rawX))
+          : Math.max(0, Math.min(level.worldWidth - d.w, Math.round(rawX)));
+      const endY = isFreeSpace
+        ? Math.round(rawY)
+        : Math.max(16, Math.min(VIEWPORT_H - d.h, Math.round(rawY)));
+      maxNeededX = Math.max(maxNeededX, endX + d.w);
+      return { ...mp, endX, endY };
+    });
+    return {
+      ...level,
+      worldWidth: ensureUnlimitedWidth(level, maxNeededX),
+      movingPlatforms,
+    };
+  }
+
+  if (sel.kind === 'enemy' && (role === 'patrol_min' || role === 'patrol_max')) {
+    return {
+      ...level,
+      enemies: level.enemies.map((en) => {
+        if (en.id !== sel.id) return en;
+        const d = getItemDims(en.spriteId, getEffectiveScale(en));
+        if (role === 'patrol_min') {
+          const minX = Math.min(en.x, Math.round(worldX));
+          return { ...en, minX: isFreeSpace ? minX : Math.max(0, minX) };
+        }
+        const maxX = Math.max(en.x + 20, Math.round(worldX - d.w));
+        return {
+          ...en,
+          maxX: isWideWorld ? maxX : Math.min(level.worldWidth - d.w, maxX),
+        };
+      }),
+    };
+  }
+
+  if (sel.kind === 'animal' && (role === 'patrol_min' || role === 'patrol_max')) {
+    return {
+      ...level,
+      animals: (level.animals || []).map((an) => {
+        if (an.id !== sel.id) return an;
+        const d = getItemDims(an.spriteId, getEffectiveScale(an));
+        if (role === 'patrol_min') {
+          const minX = Math.min(an.x, Math.round(worldX));
+          return { ...an, minX: isFreeSpace ? minX : Math.max(0, minX) };
+        }
+        const maxX = Math.max(an.x + 20, Math.round(worldX - d.w));
+        return {
+          ...an,
+          maxX: isWideWorld ? maxX : Math.min(level.worldWidth - d.w, maxX),
+        };
+      }),
+    };
+  }
+
+  if (sel.kind === 'boss' && (role === 'patrol_min' || role === 'patrol_max')) {
+    return {
+      ...level,
+      bosses: (level.bosses || []).map((bs) => {
+        if (bs.id !== sel.id) return bs;
+        const d = getItemDims(bs.spriteId, getEffectiveScale(bs));
+        if (role === 'patrol_min') {
+          const minX = Math.min(bs.x, Math.round(worldX));
+          return { ...bs, minX: isFreeSpace ? minX : Math.max(0, minX) };
+        }
+        const maxX = Math.max(bs.x + 40, Math.round(worldX - d.w));
+        return {
+          ...bs,
+          maxX: isWideWorld ? maxX : Math.min(level.worldWidth - d.w, maxX),
+        };
+      }),
+    };
+  }
+
+  if (sel.kind === 'hazard' && role === 'hazard_range') {
+    return {
+      ...level,
+      hazards: (level.hazards || []).map((hz) => {
+        if (hz.id !== sel.id) return hz;
+        const d = getItemDims(hz.spriteId, getEffectiveScale(hz));
+        const ax = hz.x + d.w / 2;
+        const ay = hz.y + d.h / 2;
+        const pat = hz.motionPattern || 'static';
+        const dist =
+          pat === 'vertical_bounce'
+            ? Math.abs(ay - worldY)
+            : pat === 'horizontal_patrol'
+              ? Math.abs(worldX - ax)
+              : Math.hypot(worldX - ax, worldY - ay);
+        return {
+          ...hz,
+          motionRange: Math.max(24, Math.min(360, Math.round(dist))),
+        };
+      }),
+    };
+  }
+
+  return level;
 }

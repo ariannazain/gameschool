@@ -5,30 +5,33 @@ import {
   BookOpen,
   Compass,
   Hammer,
-  Paintbrush,
+  MonitorSmartphone,
   Play,
-  Plus,
   ScrollText,
   Star,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import { LEVELS, LevelConfig, STAGE_ORDER, StageId } from '../game/levels';
-import { CustomWorldEntry } from '../game/customLevels';
 import { getResolvedMainQuest, PlayerRpgState } from '../game/rpgTypes';
 import { renderSpriteToCanvas } from '../assets/pixelPalette';
 import { SPRITE_MAP } from '../assets/schoolSprites';
 import { drawKiraWithEquipment } from '../utils/kiraOverlayRenderer';
+import {
+  DisplayOrientationMode,
+  getOrientationShortLabel,
+} from '../utils/studioNavigation';
 import { soundFX } from '../audio/chiptune';
 
 interface MarioWorldMapProps {
   rpgState: PlayerRpgState;
   selectedStage: StageId;
   customLevels?: Partial<Record<StageId, LevelConfig>>;
-  customWorlds?: CustomWorldEntry[];
+  isPortrait?: boolean;
+  orientationMode?: DisplayOrientationMode;
+  onCycleOrientation?: () => void;
   onSelectStage: (stage: StageId) => void;
   onEnterStage: (stage: StageId) => void;
-  onPlayCustomWorld?: (world: CustomWorldEntry) => void;
-  onEditCustomWorld?: (worldId: string) => void;
   onOpenQuests: () => void;
   onOpenFastTravel: () => void;
   onOpenSkills: () => void;
@@ -50,11 +53,11 @@ export function MarioWorldMap({
   rpgState,
   selectedStage,
   customLevels,
-  customWorlds = [],
+  isPortrait = false,
+  orientationMode = 'auto',
+  onCycleOrientation,
   onSelectStage,
   onEnterStage,
-  onPlayCustomWorld,
-  onEditCustomWorld,
   onOpenQuests,
   onOpenFastTravel,
   onOpenSkills,
@@ -76,7 +79,6 @@ export function MarioWorldMap({
     rpgRef.current = rpgState;
   }, [rpgState]);
 
-  // Keyboard navigation on World Map (Left/Right + Enter/Space)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const idx = STAGE_ORDER.indexOf(selectedRef.current);
@@ -101,14 +103,20 @@ export function MarioWorldMap({
     return () => window.removeEventListener('keydown', onKey);
   }, [onEnterStage, onSelectStage]);
 
-  // Animated 2D Pixel Overworld Map Render
   useEffect(() => {
     let raf = 0;
     const start = performance.now();
     let kiraX = NODE_COORDS[selectedRef.current].x;
     let kiraY = NODE_COORDS[selectedRef.current].y;
 
-    const drawSpr = (ctx: CanvasRenderingContext2D, id: string, frame: number, x: number, y: number, scale = 2) => {
+    const drawSpr = (
+      ctx: CanvasRenderingContext2D,
+      id: string,
+      frame: number,
+      x: number,
+      y: number,
+      scale = 2
+    ) => {
       const spr = SPRITE_MAP[id];
       if (!spr) return;
       const c = renderSpriteToCanvas(spr, frame, scale);
@@ -125,20 +133,17 @@ export function MarioWorldMap({
           const st = rpgRef.current;
           const target = NODE_COORDS[selectedRef.current];
 
-          // Smoothly walk Kira along the overworld map toward selected node
           const dx = target.x - kiraX;
           const dy = target.y - kiraY;
           const moving = Math.hypot(dx, dy) > 3;
           kiraX += dx * 0.14;
           kiraY += dy * 0.14;
 
-          // Layered Pixel Sky & Meadow Overworld Backdrop
           const mapSky = ['#93C5FD', '#BAE6FD', '#DDF2FD', '#FEF3C7'];
           mapSky.forEach((col, i) => {
             ctx.fillStyle = col;
             ctx.fillRect(0, i * 26, 800, 27);
           });
-          // Sun & Clouds in upper sky
           ctx.fillStyle = '#FEF08A';
           ctx.fillRect(710, 16, 30, 30);
           ctx.fillStyle = '#FFFFFF';
@@ -149,18 +154,15 @@ export function MarioWorldMap({
             ctx.fillRect(Math.round(cx + 12), cy - 4, 32, 12);
           }
 
-          // Distant Hill Ridge
           ctx.fillStyle = '#A7F3D0';
           ctx.fillRect(0, 82, 800, 24);
           ctx.fillRect(40, 70, 140, 14);
           ctx.fillRect(320, 66, 180, 18);
           ctx.fillRect(600, 72, 150, 12);
 
-          // Main Grass Meadow
           ctx.fillStyle = '#DCFCE7';
           ctx.fillRect(0, 104, 800, 346);
 
-          // Shimmering Pond + Meadow Patches + Sakura Trees
           ctx.fillStyle = '#BAE6FD';
           ctx.fillRect(285, 315, 110, 34);
           ctx.fillStyle = '#7DD3FC';
@@ -177,7 +179,6 @@ export function MarioWorldMap({
           drawSpr(ctx, 'lapangan_pohon_sakura', 0, 735, 345, 2);
           drawSpr(ctx, 'lapangan_bangku', 0, 225, 345, 2);
 
-          // Mario-style dotted path connecting 4 school nodes
           for (let i = 0; i < STAGE_ORDER.length - 1; i++) {
             const a = NODE_COORDS[STAGE_ORDER[i]];
             const b = NODE_COORDS[STAGE_ORDER[i + 1]];
@@ -194,24 +195,20 @@ export function MarioWorldMap({
             }
           }
 
-          // Draw 4 Stage Nodes
           for (const id of STAGE_ORDER) {
             const node = NODE_COORDS[id];
             const visited = st.visitedStages.includes(id);
             const done = st.completedStages.includes(id);
             const isSelected = selectedRef.current === id;
 
-            // Node Tile Pad
             ctx.fillStyle = done ? '#4ADE80' : visited ? '#FF9EB5' : '#94A3B8';
             ctx.fillRect(node.x - 28, node.y - 12, 56, 24);
             ctx.strokeStyle = isSelected ? '#FDE047' : '#3B2F4A';
             ctx.lineWidth = isSelected ? 4 : 3;
             ctx.strokeRect(node.x - 28, node.y - 12, 56, 24);
 
-            // Mini landmark building sprite above pad
             drawSpr(ctx, node.icon, Math.floor(t * 2), node.x, node.y - 18, 2);
 
-            // Stage Label Plate
             ctx.fillStyle = isSelected ? '#FDE047' : '#FFFDF9';
             ctx.fillRect(node.x - 56, node.y + 18, 112, 22);
             ctx.strokeStyle = '#3B2F4A';
@@ -227,28 +224,25 @@ export function MarioWorldMap({
             }
           }
 
-          // Kira & Mochi standing on the active map node
           const anim = moving ? 1 + (Math.floor(t * 8) % 2) : 0;
           const bob = moving ? 0 : Math.sin(t * 4) * 2;
-          drawSpr(ctx, 'char_mochi', moving ? Math.floor(t * 6) % 2 : 0, kiraX - 36, kiraY + 4, 2);
-          drawKiraWithEquipment(
+          drawSpr(
             ctx,
-            anim,
-            kiraX - 20,
-            kiraY - 48 + bob,
-            2,
-            dx < -2,
-            {
-              makeup: st.equippedMakeup,
-              head: st.equippedHead,
-              glasses: st.equippedGlasses,
-              bag: st.equippedBag,
-              adat: st.equippedAdat,
-              weapon: st.equippedWeapon,
-            }
+            'char_mochi',
+            moving ? Math.floor(t * 6) % 2 : 0,
+            kiraX - 36,
+            kiraY + 4,
+            2
           );
+          drawKiraWithEquipment(ctx, anim, kiraX - 20, kiraY - 48 + bob, 2, dx < -2, {
+            makeup: st.equippedMakeup,
+            head: st.equippedHead,
+            glasses: st.equippedGlasses,
+            bag: st.equippedBag,
+            adat: st.equippedAdat,
+            weapon: st.equippedWeapon,
+          });
 
-          // Bouncing "MAIN!" arrow pointer above selected node
           const arrowBob = Math.sin(t * 6) * 4;
           ctx.fillStyle = '#FF6B8B';
           ctx.fillRect(target.x - 28, target.y - 98 + arrowBob, 56, 20);
@@ -309,179 +303,155 @@ export function MarioWorldMap({
 
   const activeLevel = customLevels?.[selectedStage] ?? LEVELS[selectedStage];
   const activeQuest = getResolvedMainQuest(selectedStage, rpgState);
-  const isCustomStage = Boolean(customLevels?.[selectedStage]);
   const isUnlocked = rpgState.visitedStages.includes(selectedStage);
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-3">
-      {/* Compact Game Bar */}
-      <div className="pixel-panel rounded-2xl px-4 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <div
+      className={`w-full mx-auto flex flex-col gap-2.5 ${
+        isPortrait
+          ? 'max-w-[440px] h-[calc(100dvh-1.5rem)] justify-between'
+          : 'max-w-5xl h-[calc(100dvh-1.5rem)] max-h-[680px]'
+      }`}
+    >
+      {/* Compact Demo Top Bar (All Unique Icons) */}
+      <div className="pixel-panel rounded-2xl px-3 py-2 bg-[#FFFDF9] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2">
           <button
             onClick={onBackTitle}
-            className="pixel-btn bg-[#F3EDF7] px-3 py-1.5 rounded-xl font-pixel text-xs flex items-center gap-1"
+            className="pixel-btn min-h-[42px] bg-[#F3EDF7] px-3 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1"
+            title="Kembali ke Beranda Studio"
           >
             <ArrowLeft className="w-4 h-4" />
-            JUDUL
+            <span>BERANDA</span>
           </button>
-          <span className="font-pixel text-xs text-[#49639E] tabular-nums">
-            LVL {rpgState.level} · <Star className="w-3.5 h-3.5 inline fill-[#FDE047] text-[#3B2F4A]" /> {rpgState.totalStars}
+          <span className="font-pixel text-[10px] text-[#49639E] tabular-nums whitespace-nowrap">
+            DEMO · <Star className="w-3.5 h-3.5 inline fill-[#FDE047] text-[#3B2F4A]" /> {rpgState.totalStars}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button onClick={onOpenQuests} className="pixel-btn bg-[#FEF3C7] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
-            <ScrollText className="w-3.5 h-3.5" /> MISI
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <button
+            onClick={onOpenQuests}
+            title="Misi"
+            className="pixel-btn min-w-[40px] min-h-[40px] bg-[#FEF3C7] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+          >
+            <ScrollText className="w-3.5 h-3.5" />
+            {!isPortrait && <span className="hidden md:inline">MISI</span>}
           </button>
-          <button onClick={onOpenFastTravel} className="pixel-btn bg-[#DDF2FD] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
-            <Compass className="w-3.5 h-3.5" /> FAST TRAVEL
+          <button
+            onClick={onOpenFastTravel}
+            title="Peta Cepat"
+            className="pixel-btn min-w-[40px] min-h-[40px] bg-[#DDF2FD] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            {!isPortrait && <span className="hidden md:inline">PETA</span>}
           </button>
-          <button onClick={onOpenSkills} className="pixel-btn bg-[#DCFCE7] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
-            <Zap className="w-3.5 h-3.5" /> SKILL {rpgState.skillPoints > 0 ? `(${rpgState.skillPoints})` : ''}
+          <button
+            onClick={onOpenSkills}
+            title="Skill"
+            className="pixel-btn min-w-[40px] min-h-[40px] bg-[#DCFCE7] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            {!isPortrait && (
+              <span className="hidden md:inline">
+                SKILL{rpgState.skillPoints > 0 ? ` (${rpgState.skillPoints})` : ''}
+              </span>
+            )}
           </button>
-          <button onClick={onOpenWardrobe} className="pixel-btn bg-[#FFE4EC] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
-            <Backpack className="w-3.5 h-3.5" /> ADAT & TAS
+          <button
+            onClick={onOpenWardrobe}
+            title="Tas & Adat"
+            className="pixel-btn min-w-[40px] min-h-[40px] bg-[#FFE4EC] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+          >
+            <Backpack className="w-3.5 h-3.5" />
+            {!isPortrait && <span className="hidden md:inline">TAS</span>}
           </button>
-          <button onClick={onOpenCraft} className="pixel-btn bg-[#FED7AA] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
-            <Hammer className="w-3.5 h-3.5" /> TEMPA
+          <button
+            onClick={onOpenCraft}
+            title="Tempa Pusaka"
+            className="pixel-btn min-w-[40px] min-h-[40px] bg-[#FED7AA] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            {!isPortrait && <span className="hidden md:inline">TEMPA</span>}
           </button>
-          <button onClick={onOpenLegend} className="pixel-btn bg-[#E9D5FF] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1">
-            <BookOpen className="w-3.5 h-3.5" /> KITAB
+          <button
+            onClick={onOpenLegend}
+            title="Kitab Legenda"
+            className="pixel-btn min-w-[40px] min-h-[40px] bg-[#E9D5FF] px-2.5 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            {!isPortrait && <span className="hidden md:inline">KITAB</span>}
           </button>
-          <button onClick={onOpenEditor} className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-3 py-1.5 rounded-xl font-pixel text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0">
-            <Paintbrush className="w-3.5 h-3.5 text-[#0F766E]" /> BUAT DUNIA
-          </button>
+          {onCycleOrientation && (
+            <button
+              onClick={onCycleOrientation}
+              title={`Layar: ${getOrientationShortLabel(orientationMode)}`}
+              className="pixel-btn min-w-[40px] min-h-[40px] bg-[#E0F2FE] px-2 py-1.5 rounded-xl font-pixel text-[10px] flex items-center gap-1 shrink-0"
+            >
+              <MonitorSmartphone className="w-3.5 h-3.5 text-[#0369A1]" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Playable Overworld Map Canvas */}
-      <div className="relative pixel-panel rounded-3xl overflow-hidden bg-[#DCFCE7]">
+      {/* Zero-Scroll Overworld Map Canvas */}
+      <div className="relative flex-1 min-h-0 pixel-panel rounded-3xl overflow-hidden bg-[#DCFCE7] flex items-center justify-center">
         <canvas
           ref={canvasRef}
           width={800}
           height={450}
           onClick={handleCanvasClick}
           onMouseMove={handleCanvasMove}
-          className={`w-full h-auto block pixelated ${hoveredStage ? 'cursor-pointer' : 'cursor-default'}`}
+          className={`w-full h-full object-contain block pixelated ${
+            hoveredStage ? 'cursor-pointer' : 'cursor-default'
+          }`}
         />
-
-        {/* Bottom Floating Stage Action Strip (Inside Map Viewport like Mario!) */}
-        <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-3 bg-[#FFFDF9]/95 border-3 border-[#3B2F4A] rounded-2xl px-4 py-3">
-          <div>
-            <p className="font-pixel text-[11px] text-[#FF6B8B]">
-              STAGE {activeLevel.stageNumber} · {activeQuest.targetName.toUpperCase()}
-              {isCustomStage ? ' · KUSTOM' : ''}
-            </p>
-            <h2 className="font-display text-lg md:text-xl font-bold leading-tight">
-              {activeLevel.title}
-            </h2>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onOpenEditor}
-              className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] px-4 py-3 rounded-xl font-pixel text-xs flex items-center gap-1.5"
-            >
-              <Paintbrush className="w-4 h-4 text-[#0F766E]" />
-              ATUR
-            </button>
-            <button
-              disabled={!isUnlocked}
-              onClick={() => onEnterStage(selectedStage)}
-              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] disabled:bg-[#E5E7EB] px-6 py-3 rounded-xl font-pixel text-xs md:text-sm flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              {isUnlocked ? 'MASUK STAGE' : 'TERKUNCI'}
-            </button>
-          </div>
-        </div>
       </div>
 
-      {/* Dunia Kreasiku (Standalone Custom Worlds) */}
-      <div className="pixel-panel rounded-2xl p-4 bg-[#FFFDF9] space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Paintbrush className="w-4 h-4 text-[#0F766E]" />
-            <h3 className="font-pixel text-xs text-[#3B2F4A]">DUNIA KREASIKU</h3>
-            <span className="font-pixel text-[10px] px-2 py-0.5 rounded-lg bg-[#CCFBF1] text-[#0F766E] border border-[#3B2F4A]">
-              {customWorlds.length} DUNIA
-            </span>
-          </div>
-          <button
-            onClick={onOpenEditor}
-            className="pixel-btn bg-[#CCFBF1] hover:bg-[#99F6E4] text-[#3B2F4A] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#0F766E]" />
-            Buat Dunia Baru
-          </button>
+      {/* Bottom Stage Action Strip (Inside Single Viewport) */}
+      <div className="pixel-panel rounded-2xl px-3.5 py-2.5 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="min-w-0">
+          <p className="font-pixel text-[10px] text-[#BE185D] truncate">
+            STAGE {activeLevel.stageNumber} · {activeQuest.targetName.toUpperCase()}
+          </p>
+          <h2 className="font-display text-base sm:text-lg font-bold leading-tight truncate">
+            {activeLevel.title}
+          </h2>
         </div>
 
-        {customWorlds.length === 0 ? (
-          <div className="bg-[#F0FDFA] border-2 border-dashed border-[#0F766E]/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs md:text-sm text-[#4B3F5A]">
-              Buat dunia petualanganmu sendiri! Atur karakter, landscape, ranjau, gerbang teka-teki, dan Boss sesukamu.
-            </p>
-            <button
-              onClick={onOpenEditor}
-              className="pixel-btn bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-4 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Paintbrush className="w-3.5 h-3.5" />
-              MULAI KREASI
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {customWorlds.map((cw) => {
-              const bossCount = cw.level.bosses?.length || 0;
-              const puzzleCount = cw.level.puzzles?.length || 0;
-              const hazardCount = cw.level.hazards?.length || 0;
-              return (
-                <div
-                  key={cw.id}
-                  className="bg-white border-2 border-[#3B2F4A] rounded-2xl p-3 flex flex-col justify-between gap-2.5 shadow-[0_3px_0_#3B2F4A]"
+        <div className="flex items-center gap-2 shrink-0">
+          {isPortrait && (
+            <div className="flex items-center gap-1">
+              {STAGE_ORDER.map((sid, i) => (
+                <button
+                  key={sid}
+                  onClick={() => onSelectStage(sid)}
+                  className={`w-9 h-9 rounded-xl border-2 border-[#3B2F4A] font-pixel text-[10px] ${
+                    selectedStage === sid ? 'bg-[#FF9EB5]' : 'bg-white'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-display font-bold text-sm text-[#3B2F4A] truncate">
-                        {cw.name}
-                      </p>
-                      <p className="font-pixel text-[10px] text-[#49639E] mt-0.5 tabular-nums">
-                        {cw.level.worldWidth}px · {bossCount} Boss · {puzzleCount} Teka · {hazardCount} Ranjau
-                      </p>
-                    </div>
-                    <span
-                      className="w-5 h-5 rounded-md border-2 border-[#3B2F4A] shrink-0"
-                      style={{ backgroundColor: cw.level.skyColor }}
-                      title="Warna Langit"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        soundFX.interact();
-                        onEditCustomWorld?.(cw.id);
-                      }}
-                      className="pixel-btn flex-1 bg-[#EEF8FF] hover:bg-[#DDF2FD] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <Paintbrush className="w-3 h-3" />
-                      EDIT
-                    </button>
-                    <button
-                      onClick={() => {
-                        soundFX.interact();
-                        onPlayCustomWorld?.(cw);
-                      }}
-                      className="pixel-btn flex-1 bg-[#FDE047] hover:bg-[#FACC15] text-[#3B2F4A] px-3 py-2 rounded-xl font-pixel text-[10px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <Play className="w-3 h-3 fill-current" />
-                      MAIN
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            onClick={onOpenEditor}
+            className="pixel-btn min-h-[44px] bg-[#CCFBF1] hover:bg-[#99F6E4] px-3.5 py-2 rounded-xl font-pixel text-[11px] flex items-center gap-1.5"
+            title="Edit stage di Studio"
+          >
+            <Hammer className="w-4 h-4 text-[#0F766E]" />
+            <span>EDIT</span>
+          </button>
+          <button
+            disabled={!isUnlocked}
+            onClick={() => onEnterStage(selectedStage)}
+            className="pixel-btn min-h-[44px] bg-[#FDE047] hover:bg-[#FACC15] disabled:bg-[#E5E7EB] px-5 py-2 rounded-xl font-pixel text-xs flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            <span>{isUnlocked ? 'MAIN' : 'TERKUNCI'}</span>
+          </button>
+        </div>
       </div>
     </div>
   );

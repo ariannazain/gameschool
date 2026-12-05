@@ -22,6 +22,8 @@ export type EditorPaletteCategory =
   | 'Candi & Alam'
   | 'Pohon & Tanaman'
   | 'Platform & Blok'
+  | 'Mekanik Platformer'
+  | 'Logika & Pemicu'
   | 'Rintangan & Ranjau'
   | 'Teka-Teki & Gerbang'
   | 'Item & Koleksi'
@@ -45,7 +47,13 @@ export type EditorToolKind =
   | 'gate'
   | 'boss'
   | 'portal'
-  | 'animal';
+  | 'animal'
+  | 'checkpoint'
+  | 'warp'
+  | 'switch'
+  | 'door'
+  | 'triggerZone'
+  | 'customObject';
 
 export interface BiomeBrushOption {
   id: BiomeTileType | 'pit';
@@ -120,6 +128,7 @@ export interface EditorPaletteItem {
   points?: number;
   consumableId?: 'kantin_bento' | 'kantin_susu' | 'kantin_jus';
   isKey?: boolean;
+  keyColor?: 'gold' | 'ruby' | 'emerald';
   rewardText?: string;
   defaultSpeed?: number;
   defaultWaterWidth?: number;
@@ -128,6 +137,11 @@ export interface EditorPaletteItem {
   defaultFreeRoam?: boolean;
   animalBehavior?: 'tameable' | 'nuisance';
   animalBuff?: AnimalPlacement['buffType'];
+  defaultBreakable?: boolean;
+  defaultMaxHits?: number;
+  defaultBouncePower?: number;
+  defaultOneWay?: boolean;
+  defaultCrumble?: boolean;
 }
 
 export interface SkyThemePreset {
@@ -447,6 +461,127 @@ export const EDITOR_PALETTE: EditorPaletteItem[] = [
     kind: 'block',
     spriteId: 'tile_blok_tanya',
     rewardText: 'Wah! Kamu menemukan pesan rahasia buatanmu sendiri!',
+  },
+
+  // Mekanik Platformer (Checkpoint, Warp, Blok Pecah, Koin Multi-Hit, Pegas Super)
+  {
+    id: 'pal-checkpoint',
+    label: 'Bendera Checkpoint',
+    category: 'Mekanik Platformer',
+    kind: 'checkpoint',
+    spriteId: 'item_checkpoint_flag',
+  },
+  {
+    id: 'pal-warp-pipe',
+    label: 'Pipa Teleport Hijau',
+    category: 'Mekanik Platformer',
+    kind: 'warp',
+    spriteId: 'warp_pipe_hijau',
+  },
+  {
+    id: 'pal-warp-candi',
+    label: 'Pintu Warp Candi',
+    category: 'Mekanik Platformer',
+    kind: 'warp',
+    spriteId: 'warp_pintu_candi',
+  },
+  {
+    id: 'pal-warp-siber',
+    label: 'Portal Warp Siber',
+    category: 'Mekanik Platformer',
+    kind: 'warp',
+    spriteId: 'warp_portal_siber',
+  },
+  {
+    id: 'pal-blok-pecah',
+    label: 'Blok Bata Pecah',
+    category: 'Mekanik Platformer',
+    kind: 'block',
+    spriteId: 'tile_blok_pecah',
+    defaultBreakable: true,
+  },
+  {
+    id: 'pal-blok-koin-multi',
+    label: 'Blok Koin Multi-Hit',
+    category: 'Mekanik Platformer',
+    kind: 'block',
+    spriteId: 'tile_blok_koin_multi',
+    defaultMaxHits: 5,
+    rewardText: 'Koin bintang melimpah!',
+  },
+  {
+    id: 'pal-pegas-super',
+    label: 'Pegas Super Lontar',
+    category: 'Mekanik Platformer',
+    kind: 'block',
+    spriteId: 'platform_pegas_super',
+    defaultBouncePower: 760,
+  },
+  {
+    id: 'pal-plat-satu-arah',
+    label: 'Platform Satu Arah',
+    category: 'Mekanik Platformer',
+    kind: 'block',
+    spriteId: 'platform_satu_arah',
+    defaultOneWay: true,
+  },
+  {
+    id: 'pal-plat-rapuh',
+    label: 'Platform Rapuh (Runtuh)',
+    category: 'Mekanik Platformer',
+    kind: 'block',
+    spriteId: 'platform_rapuh',
+    defaultCrumble: true,
+  },
+
+  // Logika & Pemicu (Sakelar, Pintu Terkunci, Kunci Warna, Zona Dialog)
+  {
+    id: 'pal-tuas-saklar',
+    label: 'Tuas Sakelar (Saluran)',
+    category: 'Logika & Pemicu',
+    kind: 'switch',
+    spriteId: 'logic_tuas_saklar',
+  },
+  {
+    id: 'pal-pelat-tekan',
+    label: 'Pelat Tekan Lantai',
+    category: 'Logika & Pemicu',
+    kind: 'switch',
+    spriteId: 'logic_pelat_tekan',
+  },
+  {
+    id: 'pal-pintu-terkunci',
+    label: 'Pintu Terkunci (Kunci/Sakelar)',
+    category: 'Logika & Pemicu',
+    kind: 'door',
+    spriteId: 'logic_pintu_terkunci',
+  },
+  {
+    id: 'pal-zona-dialog',
+    label: 'Zona Pemicu Dialog/Event',
+    category: 'Logika & Pemicu',
+    kind: 'triggerZone',
+    spriteId: 'logic_zona_dialog',
+  },
+  {
+    id: 'pal-kunci-merah',
+    label: 'Kunci Rubi Merah',
+    category: 'Logika & Pemicu',
+    kind: 'collectible',
+    spriteId: 'item_kunci_merah',
+    points: 40,
+    isKey: true,
+    keyColor: 'ruby',
+  },
+  {
+    id: 'pal-kunci-hijau',
+    label: 'Kunci Zamrud Hijau',
+    category: 'Logika & Pemicu',
+    kind: 'collectible',
+    spriteId: 'item_kunci_hijau',
+    points: 40,
+    isKey: true,
+    keyColor: 'emerald',
   },
 
   // Rintangan & Ranjau
@@ -1237,6 +1372,13 @@ export function cloneLevelConfig(src: LevelConfig): LevelConfig {
           dropCollectible: bs.dropCollectible ? { ...bs.dropCollectible } : undefined,
         }))
       : [],
+    checkpoints: src.checkpoints ? src.checkpoints.map((cp) => ({ ...cp })) : [],
+    warps: src.warps ? src.warps.map((wp) => ({ ...wp })) : [],
+    switches: src.switches ? src.switches.map((sw) => ({ ...sw })) : [],
+    doors: src.doors ? src.doors.map((dr) => ({ ...dr })) : [],
+    triggerZones: src.triggerZones ? src.triggerZones.map((tz) => ({ ...tz })) : [],
+    customObjects: src.customObjects ? src.customObjects.map((co) => ({ ...co })) : [],
+    rules: src.rules ? { ...src.rules } : undefined,
   };
 }
 
@@ -1277,7 +1419,15 @@ export interface CustomWorldEntry {
 }
 
 export interface WorldTemplateDef {
-  id: 'kosong' | 'open_world_survival' | 'tantangan_candi' | 'kota_siber' | 'arena_boss';
+  id:
+    | 'kosong'
+    | 'open_world_survival'
+    | 'tantangan_candi'
+    | 'kota_siber'
+    | 'arena_boss'
+    | 'mekanik_sakelar'
+    | 'mekanik_warp_parkour'
+    | 'mekanik_arena_pegas';
   name: string;
   desc: string;
   badgeColor: string;
@@ -1291,6 +1441,27 @@ export const WORLD_TEMPLATES: WorldTemplateDef[] = [
     desc: 'Dunia bersih siap disusun lantai 48×48, bioma, jurang, dan objek dari nol!',
     badgeColor: 'bg-[#DCFCE7]',
     previewSpriteId: 'lapangan_pohon_sakura',
+  },
+  {
+    id: 'mekanik_sakelar',
+    name: 'Mekanik: Sakelar, Kunci & Pintu',
+    desc: 'Template pemula berisi Tuas Saluran, Pelat Tekan, Pintu Terkunci Rubi, Zona Dialog, dan Platform Satu Arah/Rapuh.',
+    badgeColor: 'bg-[#EDE9FE]',
+    previewSpriteId: 'logic_tuas_saklar',
+  },
+  {
+    id: 'mekanik_warp_parkour',
+    name: 'Mekanik: Parkour Pipa Warp',
+    desc: 'Template speedrun berisi Pipa Teleport berpasangan, Checkpoint, Blok Koin Multi-Hit, & BGM Aksi Siber.',
+    badgeColor: 'bg-[#CCFBF1]',
+    previewSpriteId: 'warp_pipe_hijau',
+  },
+  {
+    id: 'mekanik_arena_pegas',
+    name: 'Mekanik: Arena Pegas & Boss',
+    desc: 'Template aksi berisi Pegas Super, Pelat Penonaktif Laser, dan Boss dengan aturan menang kalahkan semua boss.',
+    badgeColor: 'bg-[#FFE4EC]',
+    previewSpriteId: 'platform_pegas_super',
   },
   {
     id: 'open_world_survival',
@@ -1328,6 +1499,238 @@ export function createWorldFromTemplate(
 ): CustomWorldEntry {
   const uid = `world-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`;
   const byBottom = (pxH: number, base = GROUND_Y) => base - pxH * PIXEL_SCALE;
+
+  if (templateId === 'mekanik_sakelar') {
+    const name = customName?.trim() || 'Teka-teki Sakelar & Pintu';
+    const lvl: LevelConfig = {
+      id: 'lapangan',
+      customWorldId: uid,
+      stageNumber: 1,
+      title: name,
+      subtitle: 'Template Mekanik Logika',
+      missionName: 'Buka Pintu Menuju Bendera',
+      worldWidth: 2400,
+      groundTileId: 'tile_stone_mario',
+      customTerrain: true,
+      gameMode: 'mission',
+      seasonMode: 'semi',
+      skyColor: '#FFEDD5',
+      wallAccentColor: '#FED7AA',
+      floorAccentColor: '#FDBA74',
+      isOutdoor: true,
+      backdropStyle: 'candi',
+      weatherMode: 'surya',
+      bgmId: 'misteri_candi',
+      spawnX: 72,
+      goalX: 2180,
+      introHint: 'Tarik Tuas Saluran A, ambil Kunci Rubi di atas platform satu arah, lalu buka kedua pintu menuju garis akhir!',
+      waterZones: [],
+      props: [
+        { id: `${uid}-p1`, spriteId: 'env_lentera_taman', x: 180, y: byBottom(22), layer: 'bg', isLantern: true },
+        { id: `${uid}-p2`, spriteId: 'env_relief_candi', x: 1120, y: byBottom(24), layer: 'bg' },
+      ],
+      blocks: [
+        { id: `${uid}-b1`, spriteId: 'platform_satu_arah', x: 340, y: 288, oneWay: true },
+        { id: `${uid}-b2`, spriteId: 'platform_satu_arah', x: 500, y: 216, oneWay: true },
+        { id: `${uid}-b3`, spriteId: 'platform_rapuh', x: 940, y: 276, crumble: true },
+        { id: `${uid}-b4`, spriteId: 'platform_rapuh', x: 1100, y: 240, crumble: true },
+        { id: `${uid}-b5`, spriteId: 'tile_blok_pecah', x: 1480, y: 252, breakable: true },
+      ],
+      collectibles: [
+        { id: `${uid}-c1`, spriteId: 'item_bintang_siber', x: 380, y: 240, points: 25 },
+        { id: `${uid}-c2`, spriteId: 'item_kunci_merah', x: 540, y: 168, points: 50, isKey: true, keyColor: 'ruby' },
+        { id: `${uid}-c3`, spriteId: 'item_bintang_siber', x: 1136, y: 192, points: 25 },
+        { id: `${uid}-c4`, spriteId: 'item_bintang_siber', x: 1920, y: 312, points: 25 },
+      ],
+      enemies: [
+        { id: `${uid}-e1`, spriteId: 'enemy_goblin_siber', x: 1320, y: byBottom(16), minX: 1200, maxX: 1460, speed: 68 },
+      ],
+      hazards: [
+        { id: `${uid}-h1`, spriteId: 'hazard_laser_siber', x: 1580, y: byBottom(24), channelId: 'B' },
+      ],
+      movingPlatforms: [],
+      puzzles: [],
+      gates: [],
+      checkpoints: [
+        { id: `${uid}-cp1`, spriteId: 'item_checkpoint_flag', x: 1180, y: byBottom(16), label: 'Pos Tengah' },
+      ],
+      warps: [],
+      switches: [
+        { id: `${uid}-sw1`, spriteId: 'logic_tuas_saklar', x: 260, y: byBottom(14), channelId: 'A', mode: 'toggle', label: 'Tuas A' },
+        { id: `${uid}-sw2`, spriteId: 'logic_pelat_tekan', x: 1420, y: byBottom(8), channelId: 'B', mode: 'once', label: 'Pelat Laser B' },
+      ],
+      doors: [
+        { id: `${uid}-dr1`, spriteId: 'logic_pintu_terkunci', x: 760, y: byBottom(21), openBy: 'switch', channelId: 'A', label: 'Pintu Saluran A' },
+        { id: `${uid}-dr2`, spriteId: 'logic_pintu_terkunci', x: 1760, y: byBottom(21), openBy: 'key', keyColor: 'ruby', label: 'Pintu Rubi' },
+      ],
+      triggerZones: [
+        {
+          id: `${uid}-tz1`,
+          spriteId: 'logic_zona_dialog',
+          x: 170,
+          y: 260,
+          width: 72,
+          height: 124,
+          actionType: 'dialog',
+          title: 'Petunjuk Tuas & Kunci',
+          message: 'Tekan E pada Tuas Saluran A untuk membuka Pintu A, dan ambil Kunci Rubi di atas platform kayu satu arah!',
+          triggerOnce: true,
+        },
+      ],
+      customObjects: [],
+      rules: { startingHearts: 5, gravityScale: 1, jumpMultiplier: 1, speedMultiplier: 1, allowDoubleJump: true, allowGlide: true, winCondition: 'reach_flag' },
+    };
+    lvl.terrainTiles = buildDefaultTerrainTiles(lvl);
+    return { id: uid, name, templateId, updatedAt: Date.now(), level: lvl };
+  }
+
+  if (templateId === 'mekanik_warp_parkour') {
+    const name = customName?.trim() || 'Parkour Pipa Warp';
+    const lvl: LevelConfig = {
+      id: 'lapangan',
+      customWorldId: uid,
+      stageNumber: 2,
+      title: name,
+      subtitle: 'Template Mekanik Speedrun',
+      missionName: 'Kumpulkan Semua Bintang & Capai Finish',
+      worldWidth: 2600,
+      groundTileId: 'tile_lantai_keramik',
+      customTerrain: true,
+      gameMode: 'mission',
+      seasonMode: 'semi',
+      skyColor: '#E0F2FE',
+      wallAccentColor: '#BAE6FD',
+      floorAccentColor: '#7DD3FC',
+      isOutdoor: true,
+      backdropStyle: 'lab',
+      weatherMode: 'bayu',
+      bgmId: 'aksi_siber',
+      spawnX: 72,
+      goalX: 2400,
+      introHint: 'Masuk Pipa Warp (tekan E atau Atas) untuk melintasi jurang dan kumpulkan semua bintang secepat mungkin!',
+      waterZones: [],
+      props: [],
+      blocks: [
+        { id: `${uid}-b1`, spriteId: 'platform_pegas_super', x: 240, y: byBottom(12), bouncePower: 760 },
+        { id: `${uid}-b2`, spriteId: 'tile_blok_koin_multi', x: 420, y: 210, maxHits: 5, rewardText: 'Bintang bonus!' },
+        { id: `${uid}-b3`, spriteId: 'platform_satu_arah', x: 1380, y: 256, oneWay: true },
+        { id: `${uid}-b4`, spriteId: 'platform_satu_arah', x: 1560, y: 204, oneWay: true },
+      ],
+      collectibles: [
+        { id: `${uid}-c1`, spriteId: 'item_bintang_siber', x: 438, y: 160, points: 30 },
+        { id: `${uid}-c2`, spriteId: 'item_bintang_siber', x: 1416, y: 210, points: 30 },
+        { id: `${uid}-c3`, spriteId: 'item_bintang_siber', x: 1596, y: 156, points: 30 },
+        { id: `${uid}-c4`, spriteId: 'item_bintang_siber', x: 2220, y: 312, points: 30 },
+      ],
+      enemies: [
+        { id: `${uid}-e1`, spriteId: 'enemy_phish_drone', x: 1850, y: 240, minX: 1700, maxX: 2050, speed: 95 },
+      ],
+      hazards: [
+        { id: `${uid}-h1`, spriteId: 'hazard_bola_api', x: 960, y: 310, motionPattern: 'vertical_bounce', motionRange: 96, motionSpeed: 2.4 },
+      ],
+      movingPlatforms: [
+        { id: `${uid}-mp1`, spriteId: 'platform_awan_gerak', x: 1960, y: 270, endX: 2160, endY: 220, speed: 95 },
+      ],
+      puzzles: [],
+      gates: [],
+      checkpoints: [
+        { id: `${uid}-cp1`, spriteId: 'item_checkpoint_flag', x: 1260, y: byBottom(16), label: 'Pos Warp' },
+      ],
+      warps: [
+        { id: `${uid}-wp1`, spriteId: 'warp_pipe_hijau', x: 640, y: byBottom(20), warpCode: 'A', label: 'Pipa Masuk A' },
+        { id: `${uid}-wp2`, spriteId: 'warp_pipe_hijau', x: 1180, y: byBottom(20), warpCode: 'A', label: 'Pipa Keluar A' },
+      ],
+      switches: [],
+      doors: [],
+      triggerZones: [],
+      customObjects: [],
+      rules: { startingHearts: 5, gravityScale: 1, jumpMultiplier: 1.05, speedMultiplier: 1.1, allowDoubleJump: true, allowGlide: true, winCondition: 'collect_all_stars' },
+    };
+    const cols = Math.ceil(lvl.worldWidth / TILE_GRID_SIZE);
+    const tiles: TerrainTile[] = [];
+    for (let gx = 0; gx < cols; gx++) {
+      if (gx >= 16 && gx <= 22) continue;
+      tiles.push({ gx, gy: GROUND_GRID_ROW, tileType: 'tile' });
+      tiles.push({ gx, gy: GROUND_GRID_ROW + 1, tileType: 'stone' });
+    }
+    lvl.terrainTiles = tiles;
+    return { id: uid, name, templateId, updatedAt: Date.now(), level: lvl };
+  }
+
+  if (templateId === 'mekanik_arena_pegas') {
+    const name = customName?.trim() || 'Arena Boss & Pegas Super';
+    const lvl: LevelConfig = {
+      id: 'kantin',
+      customWorldId: uid,
+      stageNumber: 3,
+      title: name,
+      subtitle: 'Template Pertarungan Boss',
+      missionName: 'Kalahkan Penjaga Arena',
+      worldWidth: 1600,
+      groundTileId: 'tile_stone_mario',
+      customTerrain: true,
+      gameMode: 'mission',
+      seasonMode: 'gugur',
+      skyColor: '#EDE9FE',
+      wallAccentColor: '#DDD6FE',
+      floorAccentColor: '#C4B5FD',
+      isOutdoor: true,
+      backdropStyle: 'candi',
+      weatherMode: 'kabut_semar',
+      bgmId: 'pertarungan_boss',
+      spawnX: 72,
+      goalX: 1460,
+      introHint: 'Manfaatkan Pegas Super untuk melompat tinggi dan injak kepala Boss atau gunakan Kombo Tari (F)!',
+      waterZones: [],
+      props: [
+        { id: `${uid}-p1`, spriteId: 'env_lentera_taman', x: 160, y: byBottom(22), layer: 'bg', isLantern: true },
+        { id: `${uid}-p2`, spriteId: 'env_lentera_taman', x: 1360, y: byBottom(22), layer: 'bg', isLantern: true },
+      ],
+      blocks: [
+        { id: `${uid}-b1`, spriteId: 'platform_pegas_super', x: 310, y: byBottom(12), bouncePower: 760 },
+        { id: `${uid}-b2`, spriteId: 'platform_pegas_super', x: 1220, y: byBottom(12), bouncePower: 760 },
+        { id: `${uid}-b3`, spriteId: 'platform_satu_arah', x: 520, y: 240, oneWay: true },
+        { id: `${uid}-b4`, spriteId: 'platform_satu_arah', x: 960, y: 240, oneWay: true },
+      ],
+      collectibles: [
+        { id: `${uid}-c1`, spriteId: 'kantin_bento', x: 550, y: 190, points: 35, consumableId: 'kantin_bento' },
+      ],
+      enemies: [],
+      hazards: [
+        { id: `${uid}-h1`, spriteId: 'hazard_laser_siber', x: 460, y: byBottom(24), channelId: 'C' },
+      ],
+      movingPlatforms: [],
+      puzzles: [],
+      gates: [],
+      checkpoints: [],
+      warps: [],
+      switches: [
+        { id: `${uid}-sw1`, spriteId: 'logic_pelat_tekan', x: 220, y: byBottom(8), channelId: 'C', mode: 'once', label: 'Matikan Laser' },
+      ],
+      doors: [],
+      triggerZones: [],
+      customObjects: [],
+      bosses: [
+        {
+          id: `${uid}-bs1`,
+          spriteId: 'boss_raja_obsidian',
+          name: 'Raja Obsidian',
+          x: 820,
+          y: byBottom(26),
+          minX: 540,
+          maxX: 1120,
+          maxHp: 6,
+          speed: 105,
+          attackStyle: 'hop_slam',
+          rewardStars: 160,
+          dropCollectible: { ...DEFAULT_BOSS_DROPS.boss_raja_obsidian },
+        },
+      ],
+      rules: { startingHearts: 5, gravityScale: 1, jumpMultiplier: 1, speedMultiplier: 1, allowDoubleJump: true, allowGlide: true, winCondition: 'defeat_all_bosses' },
+    };
+    lvl.terrainTiles = buildDefaultTerrainTiles(lvl);
+    return { id: uid, name, templateId, updatedAt: Date.now(), level: lvl };
+  }
 
   if (templateId === 'open_world_survival') {
     const name = customName?.trim() || 'Open World Survival & Portal';

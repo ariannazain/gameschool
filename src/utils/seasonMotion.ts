@@ -113,13 +113,15 @@ export function drawTerrainGrid(
   cameraX: number,
   time: number,
   seasonId: SeasonId = 'semi',
-  cameraY = 0
+  cameraY = 0,
+  zoom = 1
 ): void {
+  const safeZoom = Math.max(0.25, zoom);
   const tiles = level.terrainTiles || [];
   const minGx = Math.floor(cameraX / TILE_GRID_SIZE) - 1;
-  const maxGx = Math.ceil((cameraX + VIEWPORT_W) / TILE_GRID_SIZE) + 1;
+  const maxGx = Math.ceil((cameraX + VIEWPORT_W / safeZoom) / TILE_GRID_SIZE) + 1;
   const minGy = Math.floor(cameraY / TILE_GRID_SIZE) - 1;
-  const maxGy = Math.ceil((cameraY + VIEWPORT_H) / TILE_GRID_SIZE) + 1;
+  const maxGy = Math.ceil((cameraY + VIEWPORT_H / safeZoom) / TILE_GRID_SIZE) + 1;
 
   for (let i = 0; i < tiles.length; i++) {
     const t = tiles[i];

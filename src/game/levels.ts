@@ -1,3 +1,5 @@
+import type { BgmPresetId } from '../audio/chiptune';
+
 export type StageId = 'kelas' | 'lapangan' | 'kantin' | 'lab';
 
 export type BiomeTileType =
@@ -48,6 +50,8 @@ export interface PropPlacement {
 export type PlatformBlockSpriteId =
   | 'tile_blok_bata'
   | 'tile_blok_tanya'
+  | 'tile_blok_pecah'
+  | 'tile_blok_koin_multi'
   | 'tile_tanah_rumput'
   | 'tile_dirt'
   | 'tile_lantai_kayu'
@@ -62,7 +66,10 @@ export type PlatformBlockSpriteId =
   | 'platform_air'
   | 'platform_api'
   | 'platform_es_licin'
-  | 'platform_pegas';
+  | 'platform_pegas'
+  | 'platform_pegas_super'
+  | 'platform_satu_arah'
+  | 'platform_rapuh';
 
 export interface PlatformBlock {
   id: string;
@@ -74,6 +81,11 @@ export interface PlatformBlock {
   groupId?: string;
   pixelScale?: number;
   used?: boolean;
+  breakable?: boolean;
+  maxHits?: number;
+  bouncePower?: number;
+  oneWay?: boolean;
+  crumble?: boolean;
   rewardText?: string;
   rewardConsumable?: 'kantin_bento' | 'kantin_susu' | 'kantin_jus' | 'perisai_jimat';
 }
@@ -86,6 +98,8 @@ export interface CollectibleItem {
     | 'kantin_susu'
     | 'kantin_jus'
     | 'item_kunci_emas'
+    | 'item_kunci_merah'
+    | 'item_kunci_hijau'
     | 'trophy_mahkota_obsidian'
     | 'trophy_permata_gurun'
     | 'trophy_kristal_rimba'
@@ -101,6 +115,7 @@ export interface CollectibleItem {
   consumableId?: 'kantin_bento' | 'kantin_susu' | 'kantin_jus';
   questTag?: string;
   isKey?: boolean;
+  keyColor?: 'gold' | 'ruby' | 'emerald';
   trophyId?: string;
   bonusText?: string;
 }
@@ -143,6 +158,15 @@ export type HazardSpriteId =
   | 'hazard_duri_gantung'
   | 'hazard_laser_siber';
 
+export type HazardMotionPattern =
+  | 'static'
+  | 'vertical_bounce'
+  | 'horizontal_patrol'
+  | 'circular_orbit'
+  | 'blink_cycle';
+
+export type LogicChannelId = 'A' | 'B' | 'C' | 'D';
+
 export interface HazardPlacement {
   id: string;
   spriteId: HazardSpriteId;
@@ -153,6 +177,57 @@ export interface HazardPlacement {
   groupId?: string;
   pixelScale?: number;
   disabledBySwitchId?: string;
+  channelId?: LogicChannelId;
+  motionPattern?: HazardMotionPattern;
+  motionRange?: number;
+  motionSpeed?: number;
+}
+
+export interface CheckpointPlacement {
+  id: string;
+  spriteId: 'item_checkpoint_flag';
+  x: number;
+  y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
+  pixelScale?: number;
+  label?: string;
+}
+
+export type WarpSpriteId =
+  | 'warp_pipe_hijau'
+  | 'warp_pintu_candi'
+  | 'warp_portal_siber';
+
+export interface WarpPlacement {
+  id: string;
+  spriteId: WarpSpriteId;
+  x: number;
+  y: number;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
+  pixelScale?: number;
+  warpCode: string;
+  targetWarpId?: string;
+  label?: string;
+}
+
+export type WinConditionType =
+  | 'reach_flag'
+  | 'collect_all_stars'
+  | 'defeat_all_bosses'
+  | 'survival';
+
+export interface LevelRulesConfig {
+  startingHearts?: number;
+  gravityScale?: number;
+  jumpMultiplier?: number;
+  speedMultiplier?: number;
+  allowDoubleJump?: boolean;
+  allowGlide?: boolean;
+  winCondition?: WinConditionType;
 }
 
 export type MovingPlatformSpriteId =
@@ -168,6 +243,70 @@ export interface MovingPlatformPlacement {
   endX: number;
   endY: number;
   speed: number;
+  channelId?: LogicChannelId;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
+  pixelScale?: number;
+}
+
+export interface SwitchPlacement {
+  id: string;
+  spriteId: 'logic_tuas_saklar' | 'logic_pelat_tekan';
+  x: number;
+  y: number;
+  channelId: LogicChannelId;
+  mode: 'toggle' | 'hold' | 'once';
+  label?: string;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
+  pixelScale?: number;
+}
+
+export interface DoorPlacement {
+  id: string;
+  spriteId: 'logic_pintu_terkunci';
+  x: number;
+  y: number;
+  openBy: 'switch' | 'key';
+  channelId?: LogicChannelId;
+  keyColor?: 'gold' | 'ruby' | 'emerald';
+  label?: string;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
+  pixelScale?: number;
+}
+
+export interface TriggerZonePlacement {
+  id: string;
+  spriteId: 'logic_zona_dialog';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  actionType: 'dialog' | 'weather_shift' | 'camera_focus';
+  title?: string;
+  message?: string;
+  targetWeather?: 'surya' | 'dewi_sri' | 'bayu' | 'kabut_semar';
+  focusX?: number;
+  triggerOnce?: boolean;
+  layer?: ObjectLayer;
+  zIndex?: number;
+  groupId?: string;
+  pixelScale?: number;
+}
+
+export interface CustomObjectPlacement {
+  id: string;
+  customSpriteId: string;
+  x: number;
+  y: number;
+  minX?: number;
+  maxX?: number;
+  speed?: number;
+  points?: number;
   layer?: ObjectLayer;
   zIndex?: number;
   groupId?: string;
@@ -369,6 +508,14 @@ export interface LevelConfig {
   portals?: MonsterPortalPlacement[];
   animals?: AnimalPlacement[];
   bosses?: BossSpawn[];
+  checkpoints?: CheckpointPlacement[];
+  warps?: WarpPlacement[];
+  switches?: SwitchPlacement[];
+  doors?: DoorPlacement[];
+  triggerZones?: TriggerZonePlacement[];
+  customObjects?: CustomObjectPlacement[];
+  bgmId?: BgmPresetId;
+  rules?: LevelRulesConfig;
 }
 
 export const PIXEL_SCALE = 3;
